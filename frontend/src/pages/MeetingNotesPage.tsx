@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState, type ReactNode } from "react";
-import { Link, useParams } from "react-router-dom";
+import { Link, useNavigate, useParams } from "react-router-dom";
 import {
   AlertCircle,
   ArrowLeft,
@@ -13,8 +13,10 @@ import {
   RefreshCw,
   Share2,
   Sparkles,
+  Trash2,
 } from "lucide-react";
 import { Button } from "../components/Button";
+import { ConfirmDialog } from "../components/ConfirmDialog";
 import { NotesContent } from "../components/NotesContent";
 import { PreviewBadge } from "../components/PreviewBadge";
 import { ShareDialog } from "../components/ShareDialog";
@@ -49,6 +51,8 @@ export const MeetingNotesPage = () => {
   const activeMeeting = useMeetingStore((state) => state.activeMeeting);
   const loadMeeting = useMeetingStore((state) => state.loadMeeting);
   const shareMeeting = useMeetingStore((state) => state.shareMeeting);
+  const deleteMeeting = useMeetingStore((state) => state.deleteMeeting);
+  const deletingMeetingId = useMeetingStore((state) => state.deletingMeetingId);
   const isSharing = useMeetingStore((state) => state.isSharing);
 
   const [loadState, setLoadState] = useState<"loading" | "ready" | "error">("loading");
@@ -57,6 +61,9 @@ export const MeetingNotesPage = () => {
   const [shareOpen, setShareOpen] = useState(false);
   const [shareError, setShareError] = useState<string | null>(null);
   const [isRefreshing, setIsRefreshing] = useState(false);
+  const [deleteOpen, setDeleteOpen] = useState(false);
+  const [deleteError, setDeleteError] = useState<string | null>(null);
+  const navigate = useNavigate();
 
   const meeting = activeMeeting?.id === meetingId ? activeMeeting : null;
 
@@ -299,16 +306,30 @@ export const MeetingNotesPage = () => {
             {sourceLabel(meeting.source)}
           </p>
         </div>
-        <Button
-          variant="brand"
-          size="lg"
-          onClick={() => void handleShare()}
-          isLoading={isSharing}
-          leftIcon={!isSharing ? <Share2 className="h-4 w-4" /> : undefined}
-          className="w-full sm:w-auto"
-        >
-          Share notes
-        </Button>
+        <div className="flex w-full flex-col gap-2 sm:w-auto sm:flex-row">
+          <Button
+            variant="brand"
+            size="lg"
+            onClick={() => void handleShare()}
+            isLoading={isSharing}
+            leftIcon={!isSharing ? <Share2 className="h-4 w-4" /> : undefined}
+            className="w-full sm:w-auto"
+          >
+            Share notes
+          </Button>
+          <Button
+            variant="ghost"
+            size="lg"
+            onClick={() => {
+              setDeleteError(null);
+              setDeleteOpen(true);
+            }}
+            leftIcon={<Trash2 className="h-4 w-4" />}
+            className="w-full sm:w-auto"
+          >
+            Delete
+          </Button>
+        </div>
       </header>
 
       {shareError && (
@@ -394,6 +415,19 @@ export const MeetingNotesPage = () => {
         onClose={() => setShareOpen(false)}
         shareUrl={shareUrl ?? ""}
         meetingTitle={meeting.title}
+      />
+      <ConfirmDialog
+        open={deleteOpen}
+        title="Delete meeting?"
+        description="This cannot be undone."
+        isLoading={deletingMeetingId === meeting.id}
+        error={deleteError}
+        onClose={() => setDeleteOpen(false)}
+        onConfirm={() => {
+          void deleteMeeting(meeting.id)
+            .then(() => navigate("/"))
+            .catch((error: unknown) => setDeleteError(error instanceof Error ? error.message : "Could not delete meeting."));
+        }}
       />
     </div>
   );

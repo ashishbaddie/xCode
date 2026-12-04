@@ -1,4 +1,4 @@
-import { useEffect } from "react";
+import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import {
   AlertCircle,
@@ -14,8 +14,10 @@ import {
   Share2,
   ShieldCheck,
   Sparkles,
+  Trash2,
 } from "lucide-react";
 import { Button } from "../components/Button";
+import { ConfirmDialog } from "../components/ConfirmDialog";
 import { PreviewBadge } from "../components/PreviewBadge";
 import { StatusBadge } from "../components/StatusBadge";
 import { useDocumentTitle } from "../hooks/useDocumentTitle";
@@ -43,6 +45,10 @@ export const WorkspacePage = () => {
   const isLoading = useMeetingStore((state) => state.isLoading);
   const error = useMeetingStore((state) => state.error);
   const loadMeetings = useMeetingStore((state) => state.loadMeetings);
+  const deleteMeeting = useMeetingStore((state) => state.deleteMeeting);
+  const deletingMeetingId = useMeetingStore((state) => state.deletingMeetingId);
+  const [deleteTarget, setDeleteTarget] = useState<string | null>(null);
+  const [deleteError, setDeleteError] = useState<string | null>(null);
 
   useEffect(() => {
     void loadMeetings();
@@ -291,36 +297,50 @@ export const WorkspacePage = () => {
           ) : (
             <div className="space-y-2.5">
               {meetings.map((meeting) => (
-                <Link
+                <div
                   key={meeting.id}
-                  to={meetingDestination(meeting)}
                   className="group flex items-center gap-4 rounded-2xl border border-slate-200 bg-white p-4 shadow-sm transition-all hover:-translate-y-px hover:border-slate-300 hover:shadow-card"
                 >
-                  <span className="grid h-11 w-11 shrink-0 place-items-center rounded-xl border border-slate-200 bg-slate-50 text-slate-500 transition-colors group-hover:border-brand-200 group-hover:bg-brand-50 group-hover:text-brand-600">
-                    <SourceIcon source={meeting.source} />
-                  </span>
-                  <div className="min-w-0 flex-1">
-                    <div className="flex items-center gap-2">
-                      <h3 className="truncate text-sm font-semibold text-ink-900 transition-colors group-hover:text-brand-700">
-                        {meeting.title}
-                      </h3>
-                      <StatusBadge status={meeting.status} className="hidden sm:inline-flex" />
+                  <Link to={meetingDestination(meeting)} className="flex min-w-0 flex-1 items-center gap-4">
+                    <span className="grid h-11 w-11 shrink-0 place-items-center rounded-xl border border-slate-200 bg-slate-50 text-slate-500 transition-colors group-hover:border-brand-200 group-hover:bg-brand-50 group-hover:text-brand-600">
+                      <SourceIcon source={meeting.source} />
+                    </span>
+                    <div className="min-w-0 flex-1">
+                      <div className="flex items-center gap-2">
+                        <h3 className="truncate text-sm font-semibold text-ink-900 transition-colors group-hover:text-brand-700">
+                          {meeting.title}
+                        </h3>
+                        <StatusBadge status={meeting.status} className="hidden sm:inline-flex" />
+                      </div>
+                      <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-[11px] text-slate-500">
+                        <span>{sourceLabel(meeting.source)}</span>
+                        <span className="h-0.5 w-0.5 rounded-full bg-slate-300" />
+                        <span>{formatRelativeDay(meeting.createdAt)}</span>
+                        {meeting.status === "completed" && meeting.durationMs > 0 && (
+                          <>
+                            <span className="h-0.5 w-0.5 rounded-full bg-slate-300" />
+                            <span>{formatDuration(meeting.durationMs)}</span>
+                          </>
+                        )}
+                      </div>
                     </div>
-                    <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-[11px] text-slate-500">
-                      <span>{sourceLabel(meeting.source)}</span>
-                      <span className="h-0.5 w-0.5 rounded-full bg-slate-300" />
-                      <span>{formatRelativeDay(meeting.createdAt)}</span>
-                      {meeting.status === "completed" && meeting.durationMs > 0 && (
-                        <>
-                          <span className="h-0.5 w-0.5 rounded-full bg-slate-300" />
-                          <span>{formatDuration(meeting.durationMs)}</span>
-                        </>
-                      )}
-                    </div>
-                  </div>
-                  <StatusBadge status={meeting.status} className="sm:hidden" />
-                  <ChevronRight className="h-4 w-4 shrink-0 text-slate-300 transition-transform group-hover:translate-x-0.5 group-hover:text-slate-500" />
-                </Link>
+                    <StatusBadge status={meeting.status} className="sm:hidden" />
+                    <ChevronRight className="h-4 w-4 shrink-0 text-slate-300 transition-transform group-hover:translate-x-0.5 group-hover:text-slate-500" />
+                  </Link>
+                  <Button
+                    variant="ghost"
+                    size="icon"
+                    aria-label={`Delete ${meeting.title}`}
+                    title="Delete meeting"
+                    disabled={meeting.status === "recording" || meeting.status === "processing"}
+                    onClick={() => {
+                      setDeleteError(null);
+                      setDeleteTarget(meeting.id);
+                    }}
+                  >
+                    <Trash2 className="h-4 w-4 text-slate-400" />
+                  </Button>
+                </div>
               ))}
             </div>
           )}
@@ -425,6 +445,21 @@ export const WorkspacePage = () => {
           </div>
         </aside>
       </div>
+
+      <ConfirmDialog
+        open={deleteTarget !== null}
+        title="Delete meeting?"
+        description="This cannot be undone."
+        isLoading={deletingMeetingId === deleteTarget}
+        error={deleteError}
+        onClose={() => setDeleteTarget(null)}
+        onConfirm={() => {
+          if (!deleteTarget) return;
+          void deleteMeeting(deleteTarget)
+            .then(() => setDeleteTarget(null))
+            .catch((error: unknown) => setDeleteError(error instanceof Error ? error.message : "Could not delete meeting."));
+        }}
+      />
     </div>
   );
 };

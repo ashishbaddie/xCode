@@ -56,6 +56,12 @@ export const meetingService = {
     return USE_MOCK_DATA ? mockMeetingRepository.share(meetingId) : api.shareMeeting(meetingId);
   },
 
+  async deleteMeeting(meetingId: string): Promise<void> {
+    await ensureWorkspaceSession();
+    if (USE_MOCK_DATA) return;
+    await api.deleteMeeting(meetingId);
+  },
+
   async getPublicNotes(token: string): Promise<PublicNotes> {
     return USE_MOCK_DATA ? mockMeetingRepository.publicNotes(token) : api.getPublicNotes(token);
   },

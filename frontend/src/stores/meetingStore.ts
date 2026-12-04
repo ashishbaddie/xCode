@@ -23,6 +23,8 @@ interface MeetingStore {
   updateMeeting: (meeting: Meeting) => void;
   applySummary: (meetingId: string, notes: MeetingNotes) => void;
   shareMeeting: (meetingId: string) => Promise<ShareResponse>;
+  deleteMeeting: (meetingId: string) => Promise<void>;
+  deletingMeetingId: string | null;
   clearError: () => void;
   clearActiveMeeting: () => void;
 }
@@ -36,6 +38,7 @@ export const useMeetingStore = create<MeetingStore>((set, get) => ({
   isSharing: false,
   error: null,
   hasLoaded: false,
+  deletingMeetingId: null,
 
   loadMeetings: async (options) => {
     const state = get();
@@ -126,6 +129,21 @@ export const useMeetingStore = create<MeetingStore>((set, get) => ({
       return response;
     } catch (error) {
       set({ isSharing: false });
+      throw error;
+    }
+  },
+
+  deleteMeeting: async (meetingId) => {
+    set({ deletingMeetingId: meetingId, error: null });
+    try {
+      await meetingService.deleteMeeting(meetingId);
+      set((state) => ({
+        meetings: state.meetings.filter((meeting) => meeting.id !== meetingId),
+        activeMeeting: state.activeMeeting?.id === meetingId ? null : state.activeMeeting,
+        deletingMeetingId: null,
+      }));
+    } catch (error) {
+      set({ deletingMeetingId: null, error: getErrorMessage(error) });
       throw error;
     }
   },
