@@ -3,6 +3,7 @@ import type { AudioSource, TranscriptSegment } from "@meetbrief/shared";
 
 export type RecordingPhase =
   | "idle"
+  | "starting"
   | "recording"
   | "stopping"
   | "processing"
@@ -17,6 +18,7 @@ interface RecordingStore {
   segments: TranscriptSegment[];
   interim: TranscriptSegment | null;
   error: string | null;
+  prepare: (meetingId: string, source: AudioSource) => void;
   begin: (meetingId: string, source: AudioSource) => void;
   setElapsedMs: (elapsedMs: number) => void;
   upsertSegment: (segment: TranscriptSegment) => void;
@@ -36,6 +38,17 @@ export const useRecordingStore = create<RecordingStore>((set, get) => ({
   segments: [],
   interim: null,
   error: null,
+
+  prepare: (meetingId, source) =>
+    set({
+      phase: "starting",
+      meetingId,
+      source,
+      elapsedMs: 0,
+      segments: [],
+      interim: null,
+      error: null,
+    }),
 
   begin: (meetingId, source) =>
     set({
@@ -70,7 +83,10 @@ export const useRecordingStore = create<RecordingStore>((set, get) => ({
       };
     }),
 
-  setInterim: (interim) => set({ interim }),
+  setInterim: (interim) =>
+    set({
+      interim: interim && interim.text.trim().length > 0 ? interim : null,
+    }),
 
   clearInterim: (meetingId) =>
     set((state) => {
