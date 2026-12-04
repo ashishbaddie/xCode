@@ -5,7 +5,7 @@ export interface AppConfig {
   isProduction: boolean;
   sessionTtlMs: number;
   /** Server-side only. Never sent to the browser or included in logs. */
-  deepgramApiKey?: string;
+  assemblyAiApiKey?: string;
 }
 
 const DEFAULT_SESSION_TTL_MS = 30 * 24 * 60 * 60 * 1000;
@@ -42,6 +42,6 @@ export const loadConfig = (env: NodeJS.ProcessEnv = process.env): AppConfig => {
     publicAppUrl: parseUrl("PUBLIC_APP_URL", env.PUBLIC_APP_URL ?? "http://localhost:5173"),
     isProduction: env.NODE_ENV === "production",
     sessionTtlMs: DEFAULT_SESSION_TTL_MS,
-    deepgramApiKey: env.DEEPGRAM_API_KEY?.trim() || undefined,
+    assemblyAiApiKey: (env.ASSEMBLYAI_API_KEY)?.trim() || undefined,
   };
 };

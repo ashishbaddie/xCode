@@ -18,7 +18,7 @@ try {
 const app = createApp(prisma, config);
 const httpServer = createServer(app);
 const io = createSocketServer(httpServer, prisma, {
-  deepgramApiKey: config.deepgramApiKey,
+  assemblyAiApiKey: config.assemblyAiApiKey,
   // Stage A3: pass `summarizeTranscript` here. The socket layer persists the
   // finalized transcript first, then saves notes, emits summary:ready and
   // transitions the meeting to completed.
