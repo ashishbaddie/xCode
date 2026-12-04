@@ -395,8 +395,6 @@ export const useLiveCapture = (): {
         return;
       }
 
-      const audioStream = new MediaStream(requested.stream.getAudioTracks());
-
       const socket = getSocket();
       const session: CaptureSession = {
         meetingId: meeting.id,
@@ -431,7 +429,7 @@ export const useLiveCapture = (): {
       session.queue = queue;
 
       const pcmRecorder = new PcmRecorder(
-        audioStream,
+        requested.audioStreams,
         (buffer) => {
           if (session.finished || session.stopping || buffer.byteLength === 0) {
             return;

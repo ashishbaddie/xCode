@@ -38,7 +38,7 @@ const SOURCE_OPTIONS: Array<{
     title: "Browser tab",
     description: "Share audio from a call already playing in a tab.",
     icon: MonitorUp,
-    detail: "Choose “Share tab audio” when prompted",
+    detail: "Choose “Share tab audio” and allow microphone access",
   },
 ];
 

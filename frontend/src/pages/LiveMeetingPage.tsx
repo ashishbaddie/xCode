@@ -402,7 +402,7 @@ export const LiveMeetingPage = () => {
               <p className="mt-2 max-w-sm text-sm leading-6 text-slate-500">
                 {meeting.source === "mic"
                   ? "Your browser will ask for microphone access when you start. Audio is streamed for transcription only."
-                  : "Choose the browser tab and enable “Share tab audio” in the picker. Video is never uploaded."}
+                  : "Choose the browser tab, enable “Share tab audio,” and allow microphone access. Your voice and the tab audio are recorded; video is never uploaded."}
               </p>
               <div className="mt-5 flex flex-wrap justify-center gap-2">
                 <span className="inline-flex items-center gap-1.5 rounded-full bg-emerald-50 px-2.5 py-1 text-[11px] font-medium text-emerald-700 ring-1 ring-inset ring-emerald-200">

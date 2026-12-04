@@ -87,13 +87,15 @@ registerProcessor("pcm-worklet-processor", PcmProcessor);
 
 export class PcmRecorder {
   private audioContext: AudioContext | null = null;
-  private sourceNode: MediaStreamAudioSourceNode | null = null;
+  private sourceNodes: MediaStreamAudioSourceNode[] = [];
+  private sourceGains: GainNode[] = [];
+  private compressorNode: DynamicsCompressorNode | null = null;
   private workletNode: AudioWorkletNode | null = null;
   private muteNode: GainNode | null = null;
   private active = false;
 
   constructor(
-    private readonly stream: MediaStream,
+    private readonly streams: readonly MediaStream[],
     private readonly onChunk: (buffer: ArrayBuffer) => void,
     private readonly onError: (error: Error) => void,
   ) {}
@@ -109,7 +111,7 @@ export class PcmRecorder {
       throw new Error("Web Audio API is not supported in this browser.");
     }
 
-    const audioTracks = this.stream.getAudioTracks();
+    const audioTracks = this.streams.flatMap((stream) => stream.getAudioTracks());
     if (!audioTracks.some((track) => track.readyState === "live")) {
       throw new Error("The selected audio source has no active audio track.");
     }
@@ -134,7 +136,6 @@ export class PcmRecorder {
       URL.revokeObjectURL(workletUrl);
     }
 
-    this.sourceNode = audioContext.createMediaStreamSource(this.stream);
     this.workletNode = new AudioWorkletNode(audioContext, "pcm-worklet-processor", {
       processorOptions: {
         inputSampleRate: actualSampleRate,
@@ -143,6 +144,24 @@ export class PcmRecorder {
 
     this.muteNode = audioContext.createGain();
     this.muteNode.gain.value = 0;
+
+    this.compressorNode = audioContext.createDynamicsCompressor();
+    this.compressorNode.threshold.value = -12;
+    this.compressorNode.knee.value = 12;
+    this.compressorNode.ratio.value = 4;
+    this.compressorNode.attack.value = 0.003;
+    this.compressorNode.release.value = 0.25;
+
+    const sourceGain = 1 / Math.max(1, this.streams.length);
+    for (const stream of this.streams) {
+      const sourceNode = audioContext.createMediaStreamSource(stream);
+      const gainNode = audioContext.createGain();
+      gainNode.gain.value = sourceGain;
+      sourceNode.connect(gainNode);
+      gainNode.connect(this.compressorNode);
+      this.sourceNodes.push(sourceNode);
+      this.sourceGains.push(gainNode);
+    }
 
     this.workletNode.port.onmessage = (event: MessageEvent) => {
       if (!this.active) return;
@@ -157,7 +176,7 @@ export class PcmRecorder {
       }
     };
 
-    this.sourceNode.connect(this.workletNode);
+    this.compressorNode.connect(this.workletNode);
     this.workletNode.connect(this.muteNode);
     this.muteNode.connect(audioContext.destination);
 
@@ -188,13 +207,31 @@ export class PcmRecorder {
   cleanup(): void {
     this.active = false;
 
-    if (this.sourceNode) {
+    for (const sourceNode of this.sourceNodes) {
       try {
-        this.sourceNode.disconnect();
+        sourceNode.disconnect();
       } catch {
         // Cleanup best effort
       }
-      this.sourceNode = null;
+    }
+    this.sourceNodes = [];
+
+    for (const gainNode of this.sourceGains) {
+      try {
+        gainNode.disconnect();
+      } catch {
+        // Cleanup best effort
+      }
+    }
+    this.sourceGains = [];
+
+    if (this.compressorNode) {
+      try {
+        this.compressorNode.disconnect();
+      } catch {
+        // Cleanup best effort
+      }
+      this.compressorNode = null;
     }
 
     if (this.workletNode) {

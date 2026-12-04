@@ -8,6 +8,7 @@ export const CHUNK_BYTE_SIZE = 3200;
 
 export interface RequestedAudio {
   stream: MediaStream;
+  audioStreams: MediaStream[];
   videoTrack: MediaStreamTrack | null;
 }
 
@@ -88,7 +89,7 @@ export const requestAudioStream = async (source: AudioSource): Promise<Requested
       );
     }
 
-    return { stream, videoTrack: null };
+    return { stream, audioStreams: [stream], videoTrack: null };
   }
 
   if (typeof devices.getDisplayMedia !== "function") {
@@ -105,8 +106,42 @@ export const requestAudioStream = async (source: AudioSource): Promise<Requested
     );
   }
 
+  let microphoneStream: MediaStream;
+  try {
+    microphoneStream = await devices.getUserMedia({
+      audio: {
+        echoCancellation: true,
+        noiseSuppression: true,
+        autoGainControl: true,
+      },
+      video: false,
+    });
+  } catch {
+    stopMediaStream(stream);
+    throw new AudioCaptureError(
+      "Microphone permission is required in browser-tab mode so your voice is included.",
+    );
+  }
+
+  if (microphoneStream.getAudioTracks().length === 0) {
+    stopMediaStream(stream);
+    stopMediaStream(microphoneStream);
+    throw new AudioCaptureError(
+      "The microphone did not provide an audio track. Choose a microphone and try again.",
+    );
+  }
+
+  const combinedStream = new MediaStream([
+    ...stream.getTracks(),
+    ...microphoneStream.getAudioTracks(),
+  ]);
+
   return {
-    stream,
+    stream: combinedStream,
+    audioStreams: [
+      new MediaStream(stream.getAudioTracks()),
+      new MediaStream(microphoneStream.getAudioTracks()),
+    ],
     videoTrack: stream.getVideoTracks()[0] ?? null,
   };
 };
