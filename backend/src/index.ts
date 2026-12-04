@@ -1,57 +1,49 @@
 import "dotenv/config";
 import { createServer } from "node:http";
-import express from "express";
-import { Server } from "socket.io";
-import type { ClientToServerEvents, ServerToClientEvents } from "@meetbrief/shared";
+import { PrismaClient } from "@prisma/client";
+import { createApp } from "./app.js";
+import { loadConfig } from "./config.js";
+import { createSocketServer } from "./socket.js";
 
-const parsePort = (value: string | undefined): number => {
-  const port = Number(value ?? "3001");
-  if (!Number.isInteger(port) || port < 1 || port > 65535) {
-    throw new Error(`Invalid PORT: ${String(value)}`);
-  }
-  return port;
-};
+const config = loadConfig();
+const prisma = new PrismaClient();
 
-const PORT = parsePort(process.env.PORT);
+try {
+  await prisma.$connect();
+} catch (error) {
+  console.error("[backend] database connection failed", error);
+  process.exit(1);
+}
 
-const app = express();
-app.disable("x-powered-by");
-app.use(express.json({ limit: "32kb" }));
-
-// Foundation readiness endpoint only. Product APIs are added in A1.
-app.get("/api/health", (_request, response) => {
-  response.json({ success: true, data: { status: "ok" } });
-});
-
+const app = createApp(prisma, config);
 const httpServer = createServer(app);
+const io = createSocketServer(httpServer, prisma);
 
-// Same-origin deployment: no CORS needed. In development, Vite proxies
-// /api and /socket.io (including WebSocket upgrades) to this server.
-const io = new Server<ClientToServerEvents, ServerToClientEvents>(httpServer, {
-  serveClient: false,
+httpServer.listen(config.port, () => {
+  console.log(`[backend] listening on http://localhost:${config.port}`);
 });
 
-// Transport-level listener only. Product socket events are added in A1/A2.
-io.on("connection", (socket) => {
-  console.log(`[socket] connected ${socket.id}`);
-  socket.on("disconnect", (reason) => {
-    console.log(`[socket] disconnected ${socket.id} (${reason})`);
-  });
-});
-
-httpServer.listen(PORT, () => {
-  console.log(`[backend] listening on http://localhost:${PORT}`);
-});
+let shuttingDown = false;
 
 const shutdown = (signal: NodeJS.Signals): void => {
+  if (shuttingDown) {
+    return;
+  }
+  shuttingDown = true;
   console.log(`[backend] received ${signal}, shutting down`);
-  io.close();
-  httpServer.close((error) => {
+
+  io.close((error) => {
     if (error) {
       console.error("[backend] shutdown failed", error);
       process.exitCode = 1;
     }
-    process.exit();
+    prisma
+      .$disconnect()
+      .catch((disconnectError: unknown) => {
+        console.error("[backend] database disconnect failed", disconnectError);
+        process.exitCode = 1;
+      })
+      .finally(() => process.exit());
   });
 };
 
