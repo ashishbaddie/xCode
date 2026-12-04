@@ -1,8 +1,8 @@
 /**
- * TEMPORARY B1 switch.
+ * TEMPORARY mock switch.
  *
- * Development builds use isolated, contract-compatible fixtures until the A1
- * meeting endpoints are integrated. Production builds always exercise the real
- * REST API. Remove this module and the mock imports in B3.
+ * B2 always uses the real workspace, meeting and socket APIs. The isolated B1
+ * fixtures remain in the tree but are intentionally unreachable; B3 removes
+ * them from the demo path.
  */
-export const USE_MOCK_DATA = import.meta.env.DEV;
+export const USE_MOCK_DATA = false;

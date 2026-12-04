@@ -20,16 +20,14 @@ import {
 } from "lucide-react";
 import type { MeetingStatus } from "@meetbrief/shared";
 import { Button } from "../components/Button";
-import { PreviewBadge } from "../components/PreviewBadge";
 import { SpeakerAvatar } from "../components/SpeakerAvatar";
 import { StatusBadge } from "../components/StatusBadge";
 import { TranscriptPanel } from "../components/TranscriptPanel";
 import { useDocumentTitle } from "../hooks/useDocumentTitle";
-import { useSocketConnection } from "../hooks/useSocketConnection";
+import { useLiveCapture } from "../hooks/useLiveCapture";
 import { cn } from "../lib/cn";
 import { formatMeetingDateTime, formatTimer } from "../lib/format";
 import { sourceLabel } from "../lib/meeting";
-import { useRecordingPreview } from "../mocks/useRecordingPreview";
 import { useMeetingStore } from "../stores/meetingStore";
 import { useRecordingStore } from "../stores/recordingStore";
 
@@ -73,15 +71,10 @@ export const LiveMeetingPage = () => {
   const resetRecording = useRecordingStore((state) => state.reset);
   const recordingError = useRecordingStore((state) => state.error);
 
-  const preview = useRecordingPreview();
-  const socketState = useSocketConnection(
-    !preview.canRecord && Boolean(activeMeeting) && activeMeeting?.status === "recording",
-  );
+  const { socketState, startCapture, stopCapture, resetConnection } = useLiveCapture();
 
   const [loadState, setLoadState] = useState<"loading" | "ready" | "error">("loading");
   const [loadError, setLoadError] = useState<string | null>(null);
-  const [isStopping, setIsStopping] = useState(false);
-  const [stopError, setStopError] = useState<string | null>(null);
 
   const meeting = activeMeeting?.id === meetingId ? activeMeeting : null;
 
@@ -111,42 +104,47 @@ export const LiveMeetingPage = () => {
   }, [requestMeeting]);
 
   useEffect(() => {
+    resetConnection();
     resetRecording();
     return () => resetRecording();
-  }, [meetingId, resetRecording]);
+  }, [meetingId, resetConnection, resetRecording]);
 
   useEffect(() => {
-    if (meeting?.status === "completed") {
+    if (meeting?.status === "completed" && meeting.notes) {
       navigate(`/meetings/${meeting.id}/notes`, { replace: true });
     }
-  }, [meeting, navigate]);
+  }, [meeting?.id, meeting?.notes, meeting?.status, navigate]);
 
   const handleStart = (): void => {
     if (!meeting) {
       return;
     }
-    setStopError(null);
-    preview.start(meeting);
+    void startCapture(meeting);
   };
 
   const handleStop = async (): Promise<void> => {
-    setStopError(null);
-    setIsStopping(true);
-    await preview.stop();
-    setIsStopping(false);
+    await stopCapture();
   };
 
   const handleReset = (): void => {
+    resetConnection();
     resetRecording();
-    setStopError(null);
     void requestMeeting();
   };
 
+  const isStarting = phase === "starting";
   const isRecording = phase === "recording";
+  const isStopping = phase === "stopping";
   const isProcessing =
     phase === "processing" || phase === "stopping" || meeting?.status === "processing";
   const isFailed = phase === "error" || meeting?.status === "failed";
-  const isReady = !isRecording && !isProcessing && !isFailed;
+  const isNonResumable = !isFailed && !isRecording && meeting?.status === "recording";
+  const isReady =
+    meeting?.status === "created" &&
+    !isStarting &&
+    !isRecording &&
+    !isProcessing &&
+    !isFailed;
 
   const visualStatus: MeetingStatus = isRecording
     ? "recording"
@@ -215,7 +213,6 @@ export const LiveMeetingPage = () => {
           </Link>
           <div className="mt-4 flex flex-wrap items-center gap-2">
             <StatusBadge status={visualStatus} />
-            <PreviewBadge label="Simulated capture" />
           </div>
           <h1 className="mt-3 truncate text-2xl font-semibold tracking-[-0.035em] text-ink-950 sm:text-3xl">
             {meeting.title}
@@ -239,14 +236,14 @@ export const LiveMeetingPage = () => {
         )}
       </header>
 
-      {(stopError || recordingError) && (
+      {recordingError && (
         <div className="flex flex-col gap-3 rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 sm:flex-row sm:items-center sm:justify-between">
           <p className="flex items-start gap-2 text-sm text-rose-700">
             <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
-            {stopError ?? recordingError}
+            {recordingError}
           </p>
           <Button variant="secondary" size="sm" onClick={handleReset}>
-            Reset preview
+            Try again
           </Button>
         </div>
       )}
@@ -286,7 +283,7 @@ export const LiveMeetingPage = () => {
               </h2>
               <p className="mt-2 max-w-sm text-sm leading-6 text-slate-500">
                 {recordingError ??
-                  "The recording session failed. No notes were generated from this preview."}
+                  "The recording session failed. No notes were generated."}
               </p>
               <Button
                 variant="secondary"
@@ -294,43 +291,98 @@ export const LiveMeetingPage = () => {
                 onClick={handleReset}
                 leftIcon={<RotateCcw className="h-4 w-4" />}
               >
-                Reset preview
+                Try again
               </Button>
+              <Link
+                to="/meetings/new"
+                className="mt-4 text-xs font-medium text-slate-500 transition-colors hover:text-ink-900"
+              >
+                Start a new meeting
+              </Link>
             </div>
           ) : isProcessing ? (
             <div className="flex flex-1 flex-col items-center justify-center px-6 py-14 text-center">
               <div className="relative">
                 <span className="absolute inset-0 animate-pulse-ring rounded-full bg-brand-200" />
                 <span className="relative grid h-16 w-16 place-items-center rounded-full bg-gradient-to-br from-brand-500 to-brand-700 text-white shadow-lg shadow-brand-700/25">
-                  <Sparkles className="h-6 w-6" />
+                  {isStopping ? (
+                    <LoaderCircle className="h-6 w-6 animate-spin" />
+                  ) : (
+                    <Sparkles className="h-6 w-6" />
+                  )}
                 </span>
               </div>
               <h2 className="mt-6 text-xl font-semibold tracking-[-0.03em] text-ink-950">
-                Turning the conversation into notes
+                {isStopping ? "Finishing the recording" : "Turning the conversation into notes"}
               </h2>
               <p className="mt-2 max-w-sm text-sm leading-6 text-slate-500">
-                Finalizing the transcript, then extracting the summary, decisions and action items.
+                {isStopping
+                  ? "Sending the final audio and waiting for the transcript to be finalized."
+                  : "Finalizing the transcript, then extracting the summary, decisions and action items."}
               </p>
               <div className="mt-7 w-full max-w-xs space-y-3 text-left">
-                <div className="flex items-center gap-2.5 text-xs text-slate-500">
-                  <span className="grid h-5 w-5 place-items-center rounded-full bg-emerald-50 text-emerald-600 ring-1 ring-emerald-200">
-                    <Check className="h-3 w-3" />
-                  </span>
-                  Transcript finalized
-                </div>
-                <div className="flex items-center gap-2.5 text-xs font-medium text-ink-900">
-                  <span className="grid h-5 w-5 place-items-center rounded-full bg-brand-50 text-brand-600 ring-1 ring-brand-200">
-                    <LoaderCircle className="h-3 w-3 animate-spin" />
-                  </span>
-                  Generating structured notes
-                </div>
-                <div className="flex items-center gap-2.5 text-xs text-slate-400">
-                  <span className="grid h-5 w-5 place-items-center rounded-full bg-slate-50 text-slate-400 ring-1 ring-slate-200">
-                    <Clock3 className="h-3 w-3" />
-                  </span>
-                  Preparing the share link
-                </div>
+                {isStopping ? (
+                  <div className="flex items-center gap-2.5 text-xs font-medium text-ink-900">
+                    <span className="grid h-5 w-5 place-items-center rounded-full bg-brand-50 text-brand-600 ring-1 ring-brand-200">
+                      <LoaderCircle className="h-3 w-3 animate-spin" />
+                    </span>
+                    Sending final audio and finalizing the transcript
+                  </div>
+                ) : (
+                  <>
+                    <div className="flex items-center gap-2.5 text-xs text-slate-500">
+                      <span className="grid h-5 w-5 place-items-center rounded-full bg-emerald-50 text-emerald-600 ring-1 ring-emerald-200">
+                        <Check className="h-3 w-3" />
+                      </span>
+                      Transcript finalized
+                    </div>
+                    <div className="flex items-center gap-2.5 text-xs font-medium text-ink-900">
+                      <span className="grid h-5 w-5 place-items-center rounded-full bg-brand-50 text-brand-600 ring-1 ring-brand-200">
+                        <LoaderCircle className="h-3 w-3 animate-spin" />
+                      </span>
+                      Generating structured notes
+                    </div>
+                    <div className="flex items-center gap-2.5 text-xs text-slate-400">
+                      <span className="grid h-5 w-5 place-items-center rounded-full bg-slate-50 text-slate-400 ring-1 ring-slate-200">
+                        <Clock3 className="h-3 w-3" />
+                      </span>
+                      Preparing the share link
+                    </div>
+                  </>
+                )}
               </div>
+            </div>
+          ) : isStarting ? (
+            <div className="flex flex-1 flex-col items-center justify-center px-6 py-14 text-center">
+              <span className="grid h-14 w-14 place-items-center rounded-2xl border border-brand-200 bg-brand-50 text-brand-600">
+                <LoaderCircle className="h-6 w-6 animate-spin" />
+              </span>
+              <h2 className="mt-5 text-lg font-semibold tracking-[-0.02em] text-ink-950">
+                Preparing secure capture
+              </h2>
+              <p className="mt-2 max-w-sm text-sm leading-6 text-slate-500">
+                Waiting for the live transcription service to be ready. Your browser may ask for
+                permission now.
+              </p>
+            </div>
+          ) : isNonResumable ? (
+            <div className="flex flex-1 flex-col items-center justify-center px-6 py-14 text-center">
+              <span className="grid h-14 w-14 place-items-center rounded-2xl border border-amber-200 bg-amber-50 text-amber-700">
+                <AlertCircle className="h-6 w-6" />
+              </span>
+              <h2 className="mt-5 text-lg font-semibold tracking-[-0.02em] text-ink-950">
+                This meeting is already in progress
+              </h2>
+              <p className="mt-2 max-w-sm text-sm leading-6 text-slate-500">
+                Recording cannot resume after this browser loses its audio capture. Start a new
+                meeting to record again.
+              </p>
+              <Link
+                to="/meetings/new"
+                className="mt-5 inline-flex h-10 items-center rounded-xl bg-ink-950 px-4 text-sm font-medium text-white transition-colors hover:bg-ink-900"
+              >
+                Start a new meeting
+              </Link>
             </div>
           ) : isReady ? (
             <div className="flex flex-1 flex-col items-center justify-center px-6 py-14 text-center">
@@ -348,8 +400,9 @@ export const LiveMeetingPage = () => {
                 Ready when you are
               </h2>
               <p className="mt-2 max-w-sm text-sm leading-6 text-slate-500">
-                Recording the {sourceLabel(meeting.source).toLowerCase()}. Consent is confirmed and
-                the workspace session is active.
+                {meeting.source === "mic"
+                  ? "Your browser will ask for microphone access when you start. Audio is streamed for transcription only."
+                  : "Choose the browser tab and enable “Share tab audio” in the picker. Video is never uploaded."}
               </p>
               <div className="mt-5 flex flex-wrap justify-center gap-2">
                 <span className="inline-flex items-center gap-1.5 rounded-full bg-emerald-50 px-2.5 py-1 text-[11px] font-medium text-emerald-700 ring-1 ring-inset ring-emerald-200">
@@ -370,14 +423,18 @@ export const LiveMeetingPage = () => {
                 size="lg"
                 className="mt-7 min-w-48"
                 onClick={handleStart}
-                disabled={!preview.canRecord}
-                leftIcon={<Mic className="h-4 w-4" />}
+                leftIcon={
+                  meeting.source === "mic" ? (
+                    <Mic className="h-4 w-4" />
+                  ) : (
+                    <MonitorUp className="h-4 w-4" />
+                  )
+                }
               >
                 Start recording
               </Button>
               <p className="mt-3 max-w-sm text-[11px] leading-5 text-slate-400">
-                Audio capture is wired in the next stage. This B1 preview uses isolated fixtures and
-                does not request microphone or tab audio.
+                Recording starts only after the live transcription service confirms it is ready.
               </p>
             </div>
           ) : segments.length === 0 && !interim ? (
@@ -457,18 +514,14 @@ export const LiveMeetingPage = () => {
               </div>
               <div className="flex items-center justify-between gap-3">
                 <dt className="flex items-center gap-2 text-slate-500">
-                  {preview.canRecord ? (
-                    <Sparkles className="h-3.5 w-3.5" />
-                  ) : socketState === "connected" ? (
+                  {socketState === "connected" ? (
                     <Wifi className="h-3.5 w-3.5" />
                   ) : (
                     <WifiOff className="h-3.5 w-3.5" />
                   )}
                   Connection
                 </dt>
-                <dd className="font-medium text-ink-900">
-                  {preview.canRecord ? "Preview mode" : SOCKET_LABELS[socketState]}
-                </dd>
+                <dd className="font-medium text-ink-900">{SOCKET_LABELS[socketState]}</dd>
               </div>
               <div className="flex items-center justify-between gap-3">
                 <dt className="flex items-center gap-2 text-slate-500">

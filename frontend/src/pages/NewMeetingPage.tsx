@@ -257,7 +257,7 @@ export const NewMeetingPage = () => {
 
           <div className="mt-6 flex flex-col-reverse gap-3 border-t border-slate-100 pt-6 sm:flex-row sm:items-center sm:justify-between">
             <p className="text-[11px] text-slate-400">
-              Audio capture is not active in this stage. The next stage wires the real recorder.
+              Your browser will request audio access only after you start the recording.
             </p>
             <Button
               type="submit"
