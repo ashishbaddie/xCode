@@ -61,6 +61,7 @@ interface MeetingSession {
   lastAudioEndMs: number;
   interim: TranscriptSegment | null;
   finalFingerprints: Map<string, string>;
+  finalTurnLogCount: number;
 
   stopping: boolean;
   finished: boolean;
@@ -274,6 +275,13 @@ export const createSocketServer = (
     }
 
     const segments = buildFinalSegments(session.meetingId, message);
+    if (session.finalTurnLogCount < 2) {
+      session.finalTurnLogCount += 1;
+      console.log(
+        `[stt] final turn #${session.finalTurnLogCount} meeting=${session.meetingId}`,
+        JSON.stringify({ raw: message, normalized: segments }),
+      );
+    }
     for (const segment of segments) {
       const fingerprint = segmentFingerprint(segment);
       if (session.finalFingerprints.get(segment.id) === fingerprint) {
@@ -590,6 +598,7 @@ export const createSocketServer = (
       lastAudioEndMs: 0,
       interim: null,
       finalFingerprints: new Map(),
+      finalTurnLogCount: 0,
       stopping: false,
       finished: false,
     };

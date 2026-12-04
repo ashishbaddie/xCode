@@ -177,8 +177,7 @@ export const buildInterimSegment = (
   const startTime = starts.length > 0 ? Math.min(...starts) : 0;
   const endTime = Math.max(startTime, ends.length > 0 ? Math.max(...ends) : startTime + 1000);
 
-  const firstSpeaker = words.find((w) => w.speaker && w.speaker !== "PENDING")?.speaker;
-  const speaker = speakerLabel(firstSpeaker ?? message.speaker_label);
+  const speaker = speakerLabel(message.speaker_label);
 
   return {
     id,
