@@ -6,7 +6,7 @@ import type {
   ShareResponse,
   TranscriptSegment,
 } from "@meetbrief/shared";
-import { api } from "../lib/api";
+import { api, type CatchUpResponse } from "../lib/api";
 import { USE_MOCK_DATA } from "../mocks/config";
 import { mockMeetingRepository, type MockCompletionInput } from "../mocks/repository";
 
@@ -60,6 +60,11 @@ export const meetingService = {
     await ensureWorkspaceSession();
     if (USE_MOCK_DATA) return;
     await api.deleteMeeting(meetingId);
+  },
+
+  async catchUp(meetingId: string): Promise<CatchUpResponse> {
+    await ensureWorkspaceSession();
+    return api.catchUp(meetingId);
   },
 
   async getPublicNotes(token: string): Promise<PublicNotes> {
