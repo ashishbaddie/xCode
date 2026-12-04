@@ -6,6 +6,9 @@ export interface AppConfig {
   sessionTtlMs: number;
   /** Server-side only. Never sent to the browser or included in logs. */
   assemblyAiApiKey?: string;
+  /** Server-side only. Never sent to the browser or included in logs. */
+  geminiApiKey?: string;
+  geminiModel: string;
 }
 
 const DEFAULT_SESSION_TTL_MS = 30 * 24 * 60 * 60 * 1000;
@@ -43,5 +46,7 @@ export const loadConfig = (env: NodeJS.ProcessEnv = process.env): AppConfig => {
     isProduction: env.NODE_ENV === "production",
     sessionTtlMs: DEFAULT_SESSION_TTL_MS,
     assemblyAiApiKey: (env.ASSEMBLYAI_API_KEY)?.trim() || undefined,
+    geminiApiKey: (env.GEMINI_API_KEY || env.LLM_API_KEY)?.trim() || undefined,
+    geminiModel: env.LLM_MODEL?.trim() || "gemini-2.5-flash",
   };
 };

@@ -247,7 +247,7 @@ export const createSocketServer = (
 
       const interimId =
         typeof message.turn_order === "number"
-          ? `int_${message.turn_order}`
+          ? `int_${session.meetingId}_${message.turn_order}`
           : (session.interim?.id ?? `int_${randomUUID()}`);
       const interim = buildInterimSegment(session.meetingId, message, interimId);
 
@@ -259,6 +259,9 @@ export const createSocketServer = (
         return;
       }
 
+      if (session.interim && session.interim.id !== interim.id) {
+        session.socket.emit("transcript:clearInterim", { meetingId: session.meetingId });
+      }
       session.interim = interim;
       session.socket.emit("transcript:update", interim);
       return;

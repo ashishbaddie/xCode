@@ -8,6 +8,7 @@ import WebSocket, { type RawData } from "ws";
  * sample_rate=16000
  * encoding=pcm_s16le
  * speaker_labels=true
+ * language_codes=en
  * Authentication: Authorization header containing raw ASSEMBLYAI_API_KEY, without Bearer or Token prefixes.
  */
 export const ASSEMBLYAI_LISTEN_URL = "wss://streaming.assemblyai.com/v3/ws";
@@ -98,6 +99,7 @@ export const ASSEMBLYAI_STREAM_QUERY = {
   sample_rate: "16000",
   encoding: "pcm_s16le",
   speaker_labels: "true",
+  language_codes: "en",
 } as const;
 
 export const buildAssemblyAIStreamUrl = (): string => {

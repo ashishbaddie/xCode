@@ -3,6 +3,7 @@ import { createServer } from "node:http";
 import { PrismaClient } from "@prisma/client";
 import { createApp } from "./app.js";
 import { loadConfig } from "./config.js";
+import { createGeminiSummarizer } from "./services/summarization.js";
 import { createSocketServer } from "./socket.js";
 
 const config = loadConfig();
@@ -19,9 +20,7 @@ const app = createApp(prisma, config);
 const httpServer = createServer(app);
 const io = createSocketServer(httpServer, prisma, {
   assemblyAiApiKey: config.assemblyAiApiKey,
-  // Stage A3: pass `summarizeTranscript` here. The socket layer persists the
-  // finalized transcript first, then saves notes, emits summary:ready and
-  // transitions the meeting to completed.
+  summarizeTranscript: createGeminiSummarizer(config.geminiApiKey, config.geminiModel),
 });
 
 httpServer.listen(config.port, () => {
