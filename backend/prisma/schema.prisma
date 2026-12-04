@@ -1,0 +1,63 @@
+// MeetBrief database schema (Stage A1).
+// PostgreSQL is required. Keep raw audio and video out of the database.
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum AudioSource {
+  mic
+  tab
+}
+
+enum MeetingStatus {
+  created
+  recording
+  processing
+  completed
+  failed
+}
+
+/// Private, server-issued workspace. Only a hash of the session token is stored.
+model Workspace {
+  id               String    @id @default(uuid()) @db.Uuid
+  sessionTokenHash String    @unique
+  createdAt        DateTime  @default(now())
+  meetings         Meeting[]
+}
+
+model Meeting {
+  id                String       @id @default(uuid()) @db.Uuid
+  workspaceId       String       @db.Uuid
+  title             String
+  status            MeetingStatus @default(created)
+  source            AudioSource
+  createdAt         DateTime     @default(now())
+  durationMs        Int          @default(0)
+  consentAcceptedAt DateTime
+  notes             Json?
+  shareToken        String?      @unique
+  shareCreatedAt    DateTime?
+  workspace         Workspace    @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  transcript        TranscriptSegment[]
+
+  @@index([workspaceId, createdAt])
+}
+
+model TranscriptSegment {
+  id        String  @id
+  meetingId String  @db.Uuid
+  speaker   String
+  text      String
+  startTime Int
+  endTime   Int
+  isFinal   Boolean @default(true)
+  meeting   Meeting @relation(fields: [meetingId], references: [id], onDelete: Cascade)
+
+  @@index([meetingId, startTime])
+}
