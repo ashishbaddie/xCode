@@ -1,0 +1,31 @@
+{
+  "name": "meetbrief",
+  "version": "0.0.0",
+  "private": true,
+  "description": "MeetBrief — Vinxa Web MVP monorepo",
+  "workspaces": [
+    "shared",
+    "backend",
+    "frontend"
+  ],
+  "scripts": {
+    "dev": "concurrently --names backend,frontend --prefix-colors blue,magenta \"npm run dev:backend\" \"npm run dev:frontend\"",
+    "dev:backend": "npm run dev --workspace @meetbrief/backend",
+    "dev:frontend": "npm run dev --workspace @meetbrief/frontend",
+    "build": "npm run build --workspace @meetbrief/backend && npm run build --workspace @meetbrief/frontend",
+    "start": "npm run start --workspace @meetbrief/backend",
+    "preview": "npm run preview --workspace @meetbrief/frontend",
+    "typecheck": "npm run typecheck --workspace @meetbrief/shared && npm run typecheck --workspace @meetbrief/backend && npm run typecheck --workspace @meetbrief/frontend",
+    "clean": "npm run clean --workspace @meetbrief/backend && npm run clean --workspace @meetbrief/frontend"
+  },
+  "devDependencies": {
+    "concurrently": "^9.1.0",
+    "typescript": "^5.7.2"
+  },
+  "overrides": {
+    "ws": "^8.23.1"
+  },
+  "engines": {
+    "node": ">=20.19"
+  }
+}

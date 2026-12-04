@@ -1,5 +1,21 @@
 # MeetBrief — Vinxa Web starter pack
-Planning files and shared TypeScript contract aligned to official must-ship scope. No application implementation included.
+Planning files and shared TypeScript contract aligned to official must-ship scope. The monorepo foundation is initialized; product features are not implemented yet.
+
+## Foundation quick start
+
+```bash
+npm install
+cp .env.example backend/.env   # fill real values when providers are confirmed
+npm run dev                    # backend :3001 + frontend :5173
+```
+
+- Frontend: http://localhost:5173 (React + Vite + TypeScript + Tailwind)
+- Backend: http://localhost:3001 (Express + TypeScript + Socket.IO)
+- Shared contract: `@meetbrief/shared` (type-only imports from `shared/types.ts`)
+- Vite proxies `/api` and `/socket.io` (WebSocket enabled) to `localhost:3001`
+- Production target: one same-origin HTTPS/WSS deployment
+
+Common scripts: `npm run dev`, `npm run build`, `npm run typecheck`, `npm run start`, `npm run preview`, `npm run clean`.
 
 1. Confirm provider, audio protocol, hosting and event rules; update contract jointly.
 2. Read AGENTS.md and docs/PRD.md.
