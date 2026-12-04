@@ -14,6 +14,7 @@ import {
   ShieldCheck,
   Sparkles,
   Square,
+  X,
   Users,
   Wifi,
   WifiOff,
@@ -28,6 +29,8 @@ import { useLiveCapture } from "../hooks/useLiveCapture";
 import { cn } from "../lib/cn";
 import { formatMeetingDateTime, formatTimer } from "../lib/format";
 import { sourceLabel } from "../lib/meeting";
+import { getErrorMessage } from "../lib/api";
+import { meetingService } from "../services/meetingService";
 import { useMeetingStore } from "../stores/meetingStore";
 import { useRecordingStore } from "../stores/recordingStore";
 
@@ -75,6 +78,9 @@ export const LiveMeetingPage = () => {
 
   const [loadState, setLoadState] = useState<"loading" | "ready" | "error">("loading");
   const [loadError, setLoadError] = useState<string | null>(null);
+  const [catchUp, setCatchUp] = useState<Awaited<ReturnType<typeof meetingService.catchUp>> | null>(null);
+  const [catchUpLoading, setCatchUpLoading] = useState(false);
+  const [catchUpError, setCatchUpError] = useState<string | null>(null);
 
   const meeting = activeMeeting?.id === meetingId ? activeMeeting : null;
 
@@ -124,6 +130,25 @@ export const LiveMeetingPage = () => {
 
   const handleStop = async (): Promise<void> => {
     await stopCapture();
+  };
+
+  const handleCatchUp = async (): Promise<void> => {
+    if (!meeting || !isRecording || catchUpLoading) return;
+    setCatchUp(null);
+    setCatchUpError(null);
+    setCatchUpLoading(true);
+    try {
+      setCatchUp(await meetingService.catchUp(meeting.id));
+    } catch (error) {
+      setCatchUpError(getErrorMessage(error));
+    } finally {
+      setCatchUpLoading(false);
+    }
+  };
+
+  const dismissCatchUp = (): void => {
+    setCatchUp(null);
+    setCatchUpError(null);
   };
 
   const handleReset = (): void => {
@@ -223,18 +248,72 @@ export const LiveMeetingPage = () => {
         </div>
 
         {isRecording && (
-          <Button
-            variant="danger"
-            size="lg"
-            onClick={() => void handleStop()}
-            isLoading={isStopping}
-            leftIcon={!isStopping ? <Square className="h-3.5 w-3.5 fill-current" /> : undefined}
-            className="w-full sm:w-auto"
-          >
-            Stop & generate notes
-          </Button>
+          <div className="flex w-full flex-col gap-2 sm:w-auto sm:flex-row">
+            <Button
+              variant="brand"
+              size="lg"
+              onClick={() => void handleCatchUp()}
+              disabled={catchUpLoading}
+              isLoading={catchUpLoading}
+              leftIcon={!catchUpLoading ? <Sparkles className="h-4 w-4" /> : undefined}
+              className="w-full sm:w-auto"
+            >
+              Catch me up
+            </Button>
+            <Button
+              variant="danger"
+              size="lg"
+              onClick={() => void handleStop()}
+              isLoading={isStopping}
+              leftIcon={!isStopping ? <Square className="h-3.5 w-3.5 fill-current" /> : undefined}
+              className="w-full sm:w-auto"
+            >
+              Stop & generate notes
+            </Button>
+          </div>
         )}
       </header>
+
+      {(catchUpLoading || catchUp || catchUpError) && (
+        <section className="animate-fade-in rounded-2xl border border-brand-100 bg-gradient-to-br from-brand-50/80 to-white p-4 shadow-card sm:p-5">
+          <div className="flex items-start justify-between gap-4">
+            <div className="flex items-start gap-3">
+              <span className="grid h-9 w-9 shrink-0 place-items-center rounded-xl bg-brand-600 text-white shadow-sm">
+                {catchUpLoading ? <LoaderCircle className="h-4 w-4 animate-spin" /> : <Sparkles className="h-4 w-4" />}
+              </span>
+              <div>
+                <h2 className="text-sm font-semibold text-ink-900">Catch me up</h2>
+                <p className="mt-0.5 text-[11px] text-slate-500">
+                  {catchUpLoading
+                    ? "Reviewing the conversation so far…"
+                    : catchUp
+                      ? `Covered ${formatTimer(catchUp.fromMs)}–${formatTimer(catchUp.toMs)}`
+                      : "Could not generate a catch-up yet."}
+                </p>
+              </div>
+            </div>
+            <button type="button" onClick={dismissCatchUp} className="rounded-lg p-1 text-slate-400 hover:bg-white hover:text-slate-700" aria-label="Dismiss catch-up">
+              <X className="h-4 w-4" />
+            </button>
+          </div>
+          {catchUpError ? (
+            <p className="mt-3 rounded-xl border border-rose-200 bg-rose-50 px-3 py-2 text-xs text-rose-700">{catchUpError}</p>
+          ) : catchUp && (
+            <div className="mt-4 grid gap-3 sm:grid-cols-3">
+              {[
+                ["What was discussed", catchUp.discussed],
+                ["Decisions made", catchUp.decisions],
+                ["What’s still open", catchUp.openItems],
+              ].map(([title, text]) => (
+                <div key={title} className="rounded-xl border border-slate-200/80 bg-white/80 p-3">
+                  <h3 className="text-[11px] font-semibold uppercase tracking-[0.1em] text-brand-700">{title}</h3>
+                  <p className="mt-2 text-xs leading-5 text-slate-600">{text || "Nothing captured yet."}</p>
+                </div>
+              ))}
+            </div>
+          )}
+        </section>
+      )}
 
       {recordingError && (
         <div className="flex flex-col gap-3 rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 sm:flex-row sm:items-center sm:justify-between">

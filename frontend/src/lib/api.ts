@@ -6,6 +6,14 @@ import type {
   ShareResponse,
 } from "@meetbrief/shared";
 
+export interface CatchUpResponse {
+  discussed: string;
+  decisions: string;
+  openItems: string;
+  fromMs: number;
+  toMs: number;
+}
+
 export class ApiClientError extends Error {
   readonly code: string;
   readonly status: number;
@@ -104,5 +112,10 @@ export const api = {
   deleteMeeting: (meetingId: string): Promise<{ deleted: true }> =>
     request(meetingPath(meetingId), {
       method: "DELETE",
+    }),
+
+  catchUp: (meetingId: string): Promise<CatchUpResponse> =>
+    request(`${meetingPath(meetingId)}/catch-up`, {
+      method: "POST",
     }),
 };
