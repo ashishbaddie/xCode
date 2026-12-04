@@ -8,14 +8,16 @@ import type {
 import { getErrorMessage } from "../lib/api";
 import {
   AUDIO_CHUNK_INTERVAL_MS,
+  AUDIO_MIME_TYPE,
   assertAudioCaptureSupport,
-  createAudioRecorder,
   getCaptureErrorMessage,
   requestAudioStream,
+  SAMPLE_RATE,
   stopMediaStream,
   type RequestedAudio,
 } from "../lib/audioCapture";
 import { AudioChunkQueue } from "../lib/audioChunkQueue";
+import { PcmRecorder } from "../lib/pcmRecorder";
 import {
   connectSocket,
   disconnectSocket,
@@ -57,10 +59,9 @@ interface CaptureSession {
   socket: MeetBriefSocket;
   stream: MediaStream | null;
   videoTrack: MediaStreamTrack | null;
-  recorder: MediaRecorder | null;
+  pcmRecorder: PcmRecorder | null;
   queue: AudioChunkQueue | null;
   unsubscribers: Array<() => void>;
-  recorderCleanup: (() => void) | null;
   trackAbort: AbortController | null;
   connectAbort: AbortController | null;
   timerId: number | null;
@@ -83,21 +84,12 @@ const cleanupMedia = (session: CaptureSession): void => {
   session.trackAbort?.abort();
   session.trackAbort = null;
 
-  session.recorderCleanup?.();
-  session.recorderCleanup = null;
-
-  if (session.recorder && session.recorder.state !== "inactive") {
-    try {
-      session.recorder.stop();
-    } catch {
-      // Recorder shutdown is best effort; the tracks are stopped below.
-    }
-  }
+  session.pcmRecorder?.cleanup();
+  session.pcmRecorder = null;
 
   stopMediaStream(session.stream);
   session.stream = null;
   session.videoTrack = null;
-  session.recorder = null;
   session.queue = null;
 };
 
@@ -110,35 +102,6 @@ const cleanupSocket = (session: CaptureSession): void => {
     }
   }
   session.unsubscribers = [];
-};
-
-const stopRecorder = (recorder: MediaRecorder | null): Promise<void> => {
-  if (!recorder || recorder.state === "inactive") {
-    return Promise.resolve();
-  }
-
-  return new Promise((resolve) => {
-    const finish = (): void => {
-      recorder.removeEventListener("stop", finish);
-      resolve();
-    };
-
-    recorder.addEventListener("stop", finish);
-
-    try {
-      if (recorder.state === "recording") {
-        recorder.requestData();
-      }
-    } catch {
-      // Some browsers reject requestData immediately before stop.
-    }
-
-    try {
-      recorder.stop();
-    } catch {
-      finish();
-    }
-  });
 };
 
 const waitForSocketConnection = (
@@ -295,7 +258,9 @@ export const useLiveCapture = (): {
       }
 
       try {
-        await stopRecorder(session.recorder);
+        if (session.pcmRecorder) {
+          await session.pcmRecorder.stop();
+        }
         await session.queue?.flush();
       } catch (error) {
         failSession(session, getErrorMessage(error), { disconnect: true });
@@ -403,9 +368,8 @@ export const useLiveCapture = (): {
         return;
       }
 
-      let mimeType: string;
       try {
-        mimeType = assertAudioCaptureSupport(meeting.source);
+        assertAudioCaptureSupport(meeting.source);
       } catch (error) {
         useRecordingStore.getState().setError(getErrorMessage(error));
         setSocketState("idle");
@@ -417,8 +381,6 @@ export const useLiveCapture = (): {
 
       let requested: RequestedAudio;
       try {
-        // This is intentionally the first async call so the browser still sees
-        // the click as the user gesture for getDisplayMedia.
         requested = await requestAudioStream(meeting.source);
       } catch (error) {
         if (!disposedRef.current) {
@@ -435,28 +397,15 @@ export const useLiveCapture = (): {
 
       const audioStream = new MediaStream(requested.stream.getAudioTracks());
 
-      let recorder: MediaRecorder;
-      try {
-        recorder = createAudioRecorder(audioStream, mimeType);
-      } catch (error) {
-        stopMediaStream(requested.stream);
-        if (!disposedRef.current) {
-          useRecordingStore.getState().setError(getErrorMessage(error));
-          setSocketState("idle");
-        }
-        return;
-      }
-
       const socket = getSocket();
       const session: CaptureSession = {
         meetingId: meeting.id,
         socket,
         stream: requested.stream,
         videoTrack: requested.videoTrack,
-        recorder,
+        pcmRecorder: null,
         queue: null,
         unsubscribers: [],
-        recorderCleanup: null,
         trackAbort: null,
         connectAbort: null,
         timerId: null,
@@ -480,6 +429,27 @@ export const useLiveCapture = (): {
         socket.emit("audio:chunk", payload);
       });
       session.queue = queue;
+
+      const pcmRecorder = new PcmRecorder(
+        audioStream,
+        (buffer) => {
+          if (session.finished || session.stopping || buffer.byteLength === 0) {
+            return;
+          }
+          try {
+            queue.enqueue({
+              size: buffer.byteLength,
+              arrayBuffer: async () => buffer,
+            });
+          } catch (error) {
+            failSession(session, getErrorMessage(error), { disconnect: true });
+          }
+        },
+        (error) => {
+          failSession(session, getErrorMessage(error), { disconnect: true });
+        },
+      );
+      session.pcmRecorder = pcmRecorder;
 
       const trackAbort = new AbortController();
       session.trackAbort = trackAbort;
@@ -619,7 +589,6 @@ export const useLiveCapture = (): {
           reject(error);
         };
       });
-      // Avoid an unhandled rejection if teardown happens before we await below.
       void readyPromise.catch(() => undefined);
 
       session.unsubscribers.push(
@@ -756,7 +725,9 @@ export const useLiveCapture = (): {
           "meeting:start",
           {
             meetingId: meeting.id,
-            audioMimeType: recorder.mimeType || mimeType,
+            audioMimeType: AUDIO_MIME_TYPE,
+            sampleRate: SAMPLE_RATE,
+            channels: 1,
           },
           (result) => {
             if (!result.success && !session.finished) {
@@ -796,34 +767,8 @@ export const useLiveCapture = (): {
         return;
       }
 
-      const handleData = (event: BlobEvent): void => {
-        if (session.finished || session.stopping || event.data.size === 0) {
-          return;
-        }
-        try {
-          queue.enqueue(event.data);
-        } catch (error) {
-          failSession(session, getErrorMessage(error), { disconnect: true });
-        }
-      };
-
-      const handleRecorderError = (): void => {
-        failSession(
-          session,
-          "The browser stopped recording unexpectedly. Check your audio device and try again.",
-          { disconnect: true },
-        );
-      };
-
-      recorder.addEventListener("dataavailable", handleData);
-      recorder.addEventListener("error", handleRecorderError);
-      session.recorderCleanup = () => {
-        recorder.removeEventListener("dataavailable", handleData);
-        recorder.removeEventListener("error", handleRecorderError);
-      };
-
       try {
-        recorder.start(AUDIO_CHUNK_INTERVAL_MS);
+        await pcmRecorder.start();
       } catch (error) {
         failSession(session, getErrorMessage(error), { disconnect: true });
         return;
