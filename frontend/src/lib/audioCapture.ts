@@ -1,7 +1,10 @@
 import type { AudioSource } from "@meetbrief/shared";
 
-export const AUDIO_MIME_TYPE = "audio/webm;codecs=opus";
-export const AUDIO_CHUNK_INTERVAL_MS = 250;
+export const AUDIO_MIME_TYPE = "audio/pcm";
+export const SAMPLE_RATE = 16000;
+export const AUDIO_CHUNK_INTERVAL_MS = 100;
+// 100ms at 16kHz = 1600 samples * 2 bytes = 3200 bytes
+export const CHUNK_BYTE_SIZE = 3200;
 
 export interface RequestedAudio {
   stream: MediaStream;
@@ -32,18 +35,9 @@ export const assertAudioCaptureSupport = (source: AudioSource): string => {
     );
   }
 
-  if (typeof MediaRecorder === "undefined") {
+  if (typeof AudioContext === "undefined" && typeof (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext === "undefined") {
     throw new AudioCaptureError(
-      "This browser does not support audio recording. Use the latest Chrome or Edge.",
-    );
-  }
-
-  if (
-    typeof MediaRecorder.isTypeSupported !== "function" ||
-    !MediaRecorder.isTypeSupported(AUDIO_MIME_TYPE)
-  ) {
-    throw new AudioCaptureError(
-      "This browser cannot record Opus audio. Use the latest Chrome or Edge.",
+      "This browser does not support Web Audio. Use the latest Chrome or Edge.",
     );
   }
 
@@ -69,11 +63,6 @@ export const assertAudioCaptureSupport = (source: AudioSource): string => {
   return AUDIO_MIME_TYPE;
 };
 
-/**
- * Must be called directly from a user gesture so getDisplayMedia can open the
- * browser picker. Keep the returned video track only for lifecycle detection;
- * the recorder is constructed with the audio tracks alone.
- */
 export const requestAudioStream = async (source: AudioSource): Promise<RequestedAudio> => {
   const devices = mediaDevices();
   if (!devices) {
@@ -120,19 +109,6 @@ export const requestAudioStream = async (source: AudioSource): Promise<Requested
     stream,
     videoTrack: stream.getVideoTracks()[0] ?? null,
   };
-};
-
-export const createAudioRecorder = (
-  stream: MediaStream,
-  mimeType: string,
-): MediaRecorder => {
-  try {
-    return new MediaRecorder(stream, { mimeType });
-  } catch {
-    throw new AudioCaptureError(
-      "The browser could not start the audio recorder. Use the latest Chrome or Edge and try again.",
-    );
-  }
 };
 
 export const stopMediaStream = (stream: MediaStream | null): void => {
