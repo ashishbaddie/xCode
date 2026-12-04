@@ -1,4 +1,5 @@
 import type { ActionItem, MeetingNotes, TranscriptSegment } from "@meetbrief/shared";
+import { ApiError, ERROR_CODES } from "../http/errors.js";
 import type { SummarizationHandler, SummarizationInput } from "../socket.js";
 
 const GEMINI_API_BASE = "https://generativelanguage.googleapis.com/v1beta/models";
@@ -121,5 +122,111 @@ export const createGeminiSummarizer = (
     }
 
     return parseMeetingNotes(text, input.title);
+  };
+};
+
+export interface CatchUpSummary {
+  discussed: string;
+  decisions: string;
+  openItems: string;
+  fromMs: number;
+  toMs: number;
+}
+
+const buildCatchUpPrompt = (
+  title: string,
+  transcript: TranscriptSegment[],
+): string => {
+  const lines = transcript.map(
+    (segment) =>
+      `[${formatTimestamp(segment.startTime)}] ${segment.speaker}: ${segment.text}`,
+  );
+
+  return [
+    "Provide a brief live catch-up for someone who stepped away from the last 3 minutes of this meeting.",
+    'Return strict JSON matching this exact schema: { "discussed": string, "decisions": string, "openItems": string }',
+    "Rules:",
+    "- Base everything strictly on the transcript below. Never invent facts, decisions, owners, or deadlines.",
+    '- Keep each field concise (1-3 short sentences or phrases). If no decisions or open items appear, use "None mentioned.".',
+    `Meeting title: ${title}`,
+    "Transcript:",
+    ...lines,
+  ].join("\n");
+};
+
+export const generateCatchUpSummary = async (
+  apiKey: string | undefined,
+  model: string,
+  input: {
+    title: string;
+    transcript: TranscriptSegment[];
+    fromMs: number;
+    toMs: number;
+  },
+): Promise<CatchUpSummary> => {
+  if (!apiKey) {
+    throw new ApiError(503, ERROR_CODES.summaryFailed, "Gemini summarization is not configured.");
+  }
+
+  const url = `${GEMINI_API_BASE}/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(apiKey)}`;
+  let response: Response;
+  try {
+    response = await fetch(url, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      signal: AbortSignal.timeout(GEMINI_TIMEOUT_MS),
+      body: JSON.stringify({
+        contents: [{ role: "user", parts: [{ text: buildCatchUpPrompt(input.title, input.transcript) }] }],
+        generationConfig: {
+          responseMimeType: "application/json",
+          temperature: 0.2,
+        },
+      }),
+    });
+  } catch {
+    throw new ApiError(502, ERROR_CODES.summaryFailed, "Failed to reach Gemini for catch-up summary.");
+  }
+
+  if (!response.ok) {
+    throw new ApiError(
+      502,
+      ERROR_CODES.summaryFailed,
+      `Gemini catch-up request failed (HTTP ${response.status}).`,
+    );
+  }
+
+  const data = (await response.json()) as GeminiResponse;
+  const text = data.candidates?.[0]?.content?.parts?.[0]?.text;
+  if (!text) {
+    throw new ApiError(502, ERROR_CODES.summaryFailed, "Gemini returned an empty catch-up response.");
+  }
+
+  let parsed: Record<string, unknown>;
+  try {
+    parsed = JSON.parse(text) as Record<string, unknown>;
+  } catch {
+    throw new ApiError(502, ERROR_CODES.summaryFailed, "Gemini returned invalid catch-up JSON.");
+  }
+
+  const discussed = typeof parsed.discussed === "string" ? parsed.discussed.trim() : "";
+  if (discussed.length === 0) {
+    throw new ApiError(502, ERROR_CODES.summaryFailed, "Gemini catch-up response missing summary.");
+  }
+
+  const decisions =
+    typeof parsed.decisions === "string" && parsed.decisions.trim().length > 0
+      ? parsed.decisions.trim()
+      : "None mentioned.";
+  const openItems =
+    typeof parsed.openItems === "string" && parsed.openItems.trim().length > 0
+      ? parsed.openItems.trim()
+      : "None mentioned.";
+
+  return {
+    discussed,
+    decisions,
+    openItems,
+    fromMs: input.fromMs,
+    toMs: input.toMs,
   };
 };

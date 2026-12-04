@@ -9,6 +9,7 @@ export const ERROR_CODES = {
   sttFinalizationFailed: "STT_FINALIZATION_FAILED",
   emptyTranscript: "EMPTY_TRANSCRIPT",
   summaryFailed: "SUMMARY_FAILED",
+  invalidShareToken: "INVALID_SHARE_TOKEN",
   notFound: "NOT_FOUND",
   internalError: "INTERNAL_ERROR",
 } as const;

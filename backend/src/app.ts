@@ -5,6 +5,7 @@ import { errorHandler, notFoundHandler, sendData } from "./http/respond.js";
 import { createRequireWorkspace } from "./http/middleware/workspace.js";
 import { createMeetingsRouter } from "./http/routes/meetings.js";
 import { createSessionRouter } from "./http/routes/session.js";
+import { createShareRouter } from "./http/routes/share.js";
 
 export const createApp = (prisma: PrismaClient, config: AppConfig): Express => {
   const app = express();
@@ -21,7 +22,8 @@ export const createApp = (prisma: PrismaClient, config: AppConfig): Express => {
   });
 
   app.use("/api/session", createSessionRouter(prisma, config));
-  app.use("/api/meetings", createRequireWorkspace(prisma), createMeetingsRouter(prisma));
+  app.use("/api/share", createShareRouter(prisma));
+  app.use("/api/meetings", createRequireWorkspace(prisma), createMeetingsRouter(prisma, config));
 
   app.use("/api", notFoundHandler);
   app.use(errorHandler);
