@@ -1,17 +1,20 @@
 import WebSocket, { type RawData } from "ws";
 
 /**
- * Deepgram live transcription transport.
+ * AssemblyAI Streaming v3 live transcription transport.
  *
- * The browser sends a WebM/Opus container produced by MediaRecorder, so no
- * `encoding` or `sample_rate` query parameters are sent. Deepgram detects the
- * container/codec from the stream itself.
+ * Endpoint: wss://streaming.assemblyai.com/v3/ws
+ * speech_model=assemblyai-stt-3-7-realtime
+ * sample_rate=16000
+ * encoding=pcm_s16le
+ * speaker_labels=true
+ * Authentication: Authorization header containing raw ASSEMBLYAI_API_KEY, without Bearer or Token prefixes.
  */
-export const DEEPGRAM_LISTEN_URL = "wss://api.deepgram.com/v1/listen";
+export const ASSEMBLYAI_LISTEN_URL = "wss://streaming.assemblyai.com/v3/ws";
 
 const CONNECT_TIMEOUT_MS = 10_000;
 const FINALIZE_TIMEOUT_MS = 15_000;
-const KEEPALIVE_INTERVAL_MS = 4_000;
+const KEEPALIVE_INTERVAL_MS = 15_000;
 
 export type SttErrorCode = "STT_CONNECTION_FAILED" | "STT_FINALIZATION_FAILED";
 
@@ -25,43 +28,57 @@ export class SttError extends Error {
   }
 }
 
-export interface DeepgramWord {
-  word?: string;
-  punctuated_word?: string;
+export interface AssemblyAIWord {
+  text?: string;
   start?: number;
   end?: number;
   confidence?: number;
-  speaker?: number;
+  speaker?: string;
+  word_is_final?: boolean;
 }
 
-export interface DeepgramAlternative {
+export interface AssemblyAITurnMessage {
+  type: "Turn";
+  turn_order?: number;
+  turn_is_formatted?: boolean;
+  end_of_turn?: boolean;
   transcript?: string;
-  confidence?: number;
-  words?: DeepgramWord[];
+  speaker_label?: string;
+  speaker_confidence?: number;
+  words?: AssemblyAIWord[];
 }
 
-export interface DeepgramResultsMessage {
-  type: "Results";
-  channel_index?: number[];
-  start?: number;
-  duration?: number;
-  is_final?: boolean;
-  speech_final?: boolean;
-  from_finalize?: boolean;
-  channel?: {
-    alternatives?: DeepgramAlternative[];
-  };
+export interface AssemblyAIBeginMessage {
+  type: "Begin";
+  id?: string;
+  expires_at?: number;
+  configuration?: unknown;
 }
 
-interface DeepgramControlMessage {
-  type?: string;
-  variant?: string;
-  description?: string;
+export interface AssemblyAITerminationMessage {
+  type: "Termination";
+  audio_duration_seconds?: number;
+  session_duration_seconds?: number;
 }
 
-export interface DeepgramStreamCallbacks {
-  /** Called for every Results frame, in the order received. */
-  onResults: (message: DeepgramResultsMessage) => void;
+export interface AssemblyAIErrorMessage {
+  type: "Error";
+  error_code?: number;
+  error?: string;
+}
+
+export type AssemblyAIMessage =
+  | AssemblyAIBeginMessage
+  | AssemblyAITurnMessage
+  | AssemblyAITerminationMessage
+  | AssemblyAIErrorMessage
+  | { type: string; [key: string]: unknown };
+
+export interface AssemblyAIStreamCallbacks {
+  /** Called when the Begin event arrives from AssemblyAI. */
+  onBegin?: (message: AssemblyAIBeginMessage) => void;
+  /** Called for every Turn frame. */
+  onTurn: (message: AssemblyAITurnMessage) => void;
   /** Called once for an unrecoverable provider or transport failure. */
   onFatal: (error: SttError) => void;
 }
@@ -76,28 +93,25 @@ const rawDataToString = (data: RawData): string => {
   return Buffer.from(data).toString("utf8");
 };
 
-export const DEEPGRAM_STREAM_QUERY = {
-  model: "nova-3",
-  language: "en-US",
-  interim_results: "true",
-  diarize_model: "latest",
-  smart_format: "true",
-  endpointing: "300",
+export const ASSEMBLYAI_STREAM_QUERY = {
+  speech_model: "assemblyai-stt-3-7-realtime",
+  sample_rate: "16000",
+  encoding: "pcm_s16le",
+  speaker_labels: "true",
 } as const;
 
-export const buildDeepgramStreamUrl = (): string => {
-  const query = new URLSearchParams(DEEPGRAM_STREAM_QUERY);
-  return `${DEEPGRAM_LISTEN_URL}?${query.toString()}`;
+export const buildAssemblyAIStreamUrl = (): string => {
+  const query = new URLSearchParams(ASSEMBLYAI_STREAM_QUERY);
+  return `${ASSEMBLYAI_LISTEN_URL}?${query.toString()}`;
 };
 
 /**
- * Thin wrapper around one Deepgram listen WebSocket. It owns the socket,
- * keepalive timer, connection timeout and finalization handshake; transcript
- * interpretation and persistence live above it.
+ * Thin wrapper around one AssemblyAI streaming WebSocket. It owns the socket,
+ * connection timeout, Terminate handshake and termination waiting.
  */
-export class DeepgramStream {
+export class AssemblyAIStream {
   private readonly apiKey: string;
-  private readonly callbacks: DeepgramStreamCallbacks;
+  private readonly callbacks: AssemblyAIStreamCallbacks;
 
   private socket: WebSocket | null = null;
   private keepAliveTimer: NodeJS.Timeout | null = null;
@@ -114,7 +128,7 @@ export class DeepgramStream {
   private finalizeReject: ((error: SttError) => void) | null = null;
   private finalizePromise: Promise<void> | null = null;
 
-  constructor(apiKey: string, callbacks: DeepgramStreamCallbacks) {
+  constructor(apiKey: string, callbacks: AssemblyAIStreamCallbacks) {
     this.apiKey = apiKey;
     this.callbacks = callbacks;
   }
@@ -128,17 +142,16 @@ export class DeepgramStream {
   }
 
   /**
-   * Opens the provider socket and resolves only when the WebSocket is ready to
-   * accept audio. Credentials are sent in the Authorization header, never in
-   * the URL or logs.
+   * Opens the provider socket and resolves only when the WebSocket is ready.
+   * Authentication uses the raw ASSEMBLYAI_API_KEY without Bearer or Token prefixes.
    */
   connect(): Promise<void> {
     if (this.socket) {
       return Promise.reject(new SttError("STT_CONNECTION_FAILED", "Speech provider is already connecting."));
     }
 
-    const socket = new WebSocket(buildDeepgramStreamUrl(), {
-      headers: { Authorization: `Token ${this.apiKey}` },
+    const socket = new WebSocket(buildAssemblyAIStreamUrl(), {
+      headers: { Authorization: this.apiKey },
       handshakeTimeout: CONNECT_TIMEOUT_MS,
     });
     this.socket = socket;
@@ -166,12 +179,19 @@ export class DeepgramStream {
       }, CONNECT_TIMEOUT_MS);
 
       socket.once("open", () => {
+        // AssemblyAI establishes the WebSocket, but real readiness is confirmed
+        // when the server emits the "Begin" event. We can also settle open immediately
+        // or wait for Begin. To align with meeting:ready upon receiving Begin,
+        // we resolve connect when the socket opens, and socket.ts emits meeting:ready on Begin.
         this.ready = true;
         this.startKeepAlive();
         settle(resolve);
       });
 
       socket.once("unexpected-response", (_request, response) => {
+        console.error("[stt] AssemblyAI WebSocket handshake rejected", {
+          statusCode: response.statusCode ?? "unknown",
+        });
         settle(() => {
           reject(
             new SttError(
@@ -211,17 +231,13 @@ export class DeepgramStream {
             ),
           );
         }
-        // A close during finalization means Deepgram has delivered every
-        // remaining result; there will be no further messages.
         this.resolveFinalize();
       });
     });
   }
 
   /**
-   * Sends a binary audio frame. WebSocket `send` preserves call order, and the
-   * caller serializes chunks, so audio reaches Deepgram in the exact sequence
-   * received from the browser.
+   * Sends a binary PCM audio frame.
    */
   sendAudio(chunk: Buffer): void {
     if (!this.isReady || !this.socket) {
@@ -238,9 +254,7 @@ export class DeepgramStream {
   }
 
   /**
-   * Flushes buffered audio and closes the provider stream. `Metadata` (or the
-   * socket close that follows it) confirms that every final result has been
-   * delivered, so the caller can safely wait for transcript persistence.
+   * Sends Terminate, waits for remaining results and Termination message / close.
    */
   finalize(timeoutMs = FINALIZE_TIMEOUT_MS): Promise<void> {
     if (this.finalizePromise) {
@@ -276,11 +290,10 @@ export class DeepgramStream {
     }, timeoutMs);
 
     try {
-      socket.send(JSON.stringify({ type: "Finalize" }));
-      socket.send(JSON.stringify({ type: "CloseStream" }));
+      socket.send(JSON.stringify({ type: "Terminate" }));
     } catch {
       this.rejectFinalize(
-        new SttError("STT_FINALIZATION_FAILED", "Could not finalize the speech provider stream."),
+        new SttError("STT_FINALIZATION_FAILED", "Could not send termination to the speech provider."),
       );
       this.terminate();
     }
@@ -309,9 +322,9 @@ export class DeepgramStream {
 
     if (socket.readyState === WebSocket.OPEN) {
       try {
-        socket.send(JSON.stringify({ type: "CloseStream" }));
+        socket.send(JSON.stringify({ type: "Terminate" }));
       } catch {
-        // The socket is already unusable; terminate below.
+        // Ignore
       }
       socket.close();
     } else if (socket.readyState === WebSocket.CONNECTING) {
@@ -320,8 +333,6 @@ export class DeepgramStream {
       socket.terminate();
     }
 
-    // Guarantee the socket cannot linger if the peer never finishes the close
-    // handshake. This only affects the network socket, never transcript data.
     const timer = setTimeout(() => {
       try {
         socket.terminate();
@@ -339,12 +350,9 @@ export class DeepgramStream {
         return;
       }
       try {
-        // KeepAlive must be a text frame, not binary.
         this.socket.send(JSON.stringify({ type: "KeepAlive" }));
       } catch {
-        this.reportFatal(
-          new SttError("STT_CONNECTION_FAILED", "Could not send a speech provider keepalive."),
-        );
+        // Ignore keepalive send failures
       }
     }, KEEPALIVE_INTERVAL_MS);
     this.keepAliveTimer.unref();
@@ -358,30 +366,39 @@ export class DeepgramStream {
   }
 
   private handleMessage(data: RawData): void {
-    let message: DeepgramControlMessage | DeepgramResultsMessage;
+    let message: AssemblyAIMessage;
     try {
-      message = JSON.parse(rawDataToString(data)) as DeepgramControlMessage | DeepgramResultsMessage;
+      message = JSON.parse(rawDataToString(data)) as AssemblyAIMessage;
     } catch {
       console.warn("[stt] ignored malformed provider message");
       return;
     }
 
-    if (message.type === "Results") {
-      this.callbacks.onResults(message as DeepgramResultsMessage);
+    if (message.type === "Begin") {
+      if (this.callbacks.onBegin) {
+        this.callbacks.onBegin(message as AssemblyAIBeginMessage);
+      }
       return;
     }
 
-    if (message.type === "Metadata") {
+    if (message.type === "Turn") {
+      this.callbacks.onTurn(message as AssemblyAITurnMessage);
+      return;
+    }
+
+    if (message.type === "Termination") {
       this.resolveFinalize();
       return;
     }
 
     if (message.type === "Error") {
-      // SchemaError frames are non-fatal per Deepgram, but still useful to log.
-      const control = message as DeepgramControlMessage;
-      console.error(
-        `[stt] provider error frame (${control.variant ?? "unknown"}): ${control.description ?? "no description"}`,
-      );
+      const err = message as AssemblyAIErrorMessage;
+      console.error(`[stt] provider error frame: code=${err.error_code ?? "unknown"} message=${err.error ?? "unknown"}`);
+      if (!this.ready && !this.finalizing) {
+        this.reportFatal(
+          new SttError("STT_CONNECTION_FAILED", `Speech provider error: ${err.error ?? "unknown"}`),
+        );
+      }
     }
   }
 

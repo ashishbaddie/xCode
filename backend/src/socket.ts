@@ -18,10 +18,11 @@ import { parseCookies } from "./lib/cookies.js";
 import { findWorkspaceByToken, SESSION_COOKIE_NAME } from "./services/workspaces.js";
 import { toTranscriptDto } from "./services/meetings.js";
 import {
-  DeepgramStream,
+  AssemblyAIStream,
   SttError,
-  type DeepgramResultsMessage,
-} from "./stt/deepgram.js";
+  type AssemblyAIBeginMessage,
+  type AssemblyAITurnMessage,
+} from "./stt/assemblyai.js";
 import {
   buildFinalSegments,
   buildInterimSegment,
@@ -46,7 +47,7 @@ interface MeetingSession {
   workspaceId: string;
   title: string;
   socket: MeetingSocket;
-  provider: DeepgramStream;
+  provider: AssemblyAIStream;
 
   nextSequence: number;
   lastReceivedSequence: number;
@@ -82,7 +83,7 @@ export type SummarizationHandler = (input: SummarizationInput) => Promise<Meetin
 
 export interface SocketServerOptions {
   /** Server-side provider credential. Never forwarded to clients. */
-  deepgramApiKey?: string;
+  assemblyAiApiKey?: string;
   /** Optional Stage A3 summarization hook. */
   summarizeTranscript?: SummarizationHandler;
 }
@@ -230,31 +231,24 @@ export const createSocketServer = (
       });
   };
 
-  const handleProviderResults = (
+  const handleProviderTurn = (
     session: MeetingSession,
-    message: DeepgramResultsMessage,
+    message: AssemblyAITurnMessage,
   ): void => {
     if (session.finished) {
       return;
     }
 
-    if (message.is_final !== true) {
+    if (message.end_of_turn !== true) {
       // Interims are never persisted and are not useful once stopping.
       if (session.stopping) {
         return;
       }
 
-      const alternate = message.channel?.alternatives?.[0];
-      const words = alternate?.words ?? [];
-      const firstStart = words.find((word) => typeof word.start === "number")?.start;
-      const startMs =
-        typeof firstStart === "number" ? Math.round(firstStart * 1000) : Math.round((message.start ?? 0) * 1000);
-
-      // Deepgram evolves one hypothesis in place. Keep the same temporary ID
-      // while its start remains stable, and start a new ID for a new utterance.
-      const sameHypothesis =
-        session.interim !== null && Math.abs(session.interim.startTime - startMs) <= 300;
-      const interimId = sameHypothesis && session.interim ? session.interim.id : `int_${randomUUID()}`;
+      const interimId =
+        typeof message.turn_order === "number"
+          ? `int_${message.turn_order}`
+          : (session.interim?.id ?? `int_${randomUUID()}`);
       const interim = buildInterimSegment(session.meetingId, message, interimId);
 
       if (!interim) {
@@ -270,7 +264,7 @@ export const createSocketServer = (
       return;
     }
 
-    // A final result replaces the temporary hypothesis for that utterance.
+    // A final turn replaces the temporary hypothesis for that utterance.
     if (session.interim) {
       session.interim = null;
       session.socket.emit("transcript:clearInterim", { meetingId: session.meetingId });
@@ -495,8 +489,8 @@ export const createSocketServer = (
       return;
     }
 
-    if (!options.deepgramApiKey) {
-      console.error("[stt] DEEPGRAM_API_KEY is not configured");
+    if (!options.assemblyAiApiKey) {
+      console.error("[stt] ASSEMBLYAI_API_KEY is not configured");
       ackFailure(
         ack,
         ERROR_CODES.sttConnectionFailed,
@@ -552,10 +546,17 @@ export const createSocketServer = (
     ackAccepted(ack);
 
     let session: MeetingSession;
-    const provider = new DeepgramStream(options.deepgramApiKey, {
-      onResults: (message) => {
+    const provider = new AssemblyAIStream(options.assemblyAiApiKey, {
+      onBegin: (message: AssemblyAIBeginMessage) => {
         if (session && !session.finished) {
-          handleProviderResults(session, message);
+          console.log(
+            `[stt] AssemblyAI session began meeting=${session.meetingId} id=${message.id ?? "unknown"}`,
+          );
+        }
+      },
+      onTurn: (message) => {
+        if (session && !session.finished) {
+          handleProviderTurn(session, message);
         }
       },
       onFatal: (error) => {

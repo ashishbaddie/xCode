@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import type { TranscriptSegment } from "@meetbrief/shared";
-import type { DeepgramResultsMessage, DeepgramWord } from "./deepgram.js";
+import type { AssemblyAITurnMessage, AssemblyAIWord } from "./assemblyai.js";
 
 /** Never invent an identity when diarization has not assigned a speaker. */
 export const UNKNOWN_SPEAKER = "Speaker unknown";
@@ -10,27 +10,32 @@ const normalizeText = (text: string): string => text.replace(/\s+/g, " ").trim()
 const finiteNumber = (value: unknown): number | null =>
   typeof value === "number" && Number.isFinite(value) ? value : null;
 
-const secondsToMs = (seconds: number): number => Math.max(0, Math.round(seconds * 1000));
-
-const speakerLabel = (speaker: number | undefined): string =>
-  typeof speaker === "number" && Number.isInteger(speaker) && speaker >= 0
-    ? `Speaker ${speaker + 1}`
-    : UNKNOWN_SPEAKER;
-
-const firstAlternative = (message: DeepgramResultsMessage) =>
-  message.channel?.alternatives?.[0] ?? null;
-
-const wordText = (word: DeepgramWord): string =>
-  normalizeText(word.punctuated_word ?? word.word ?? "");
-
-const wordStartMs = (word: DeepgramWord): number | null => {
-  const start = finiteNumber(word.start);
-  return start === null ? null : secondsToMs(start);
+const speakerLabel = (speaker: string | undefined): string => {
+  if (!speaker || typeof speaker !== "string") {
+    return UNKNOWN_SPEAKER;
+  }
+  const trimmed = speaker.trim();
+  if (trimmed.length === 0 || trimmed.toUpperCase() === "PENDING") {
+    return UNKNOWN_SPEAKER;
+  }
+  // If speaker is already formatted (e.g. "Speaker A" or "A"), map single letters or labels
+  if (/^speaker\s+/i.test(trimmed)) {
+    return normalizeText(trimmed);
+  }
+  return `Speaker ${trimmed.toUpperCase()}`;
 };
 
-const wordEndMs = (word: DeepgramWord): number | null => {
+const wordText = (word: AssemblyAIWord): string =>
+  normalizeText(word.text ?? "");
+
+const wordStartMs = (word: AssemblyAIWord): number | null => {
+  const start = finiteNumber(word.start);
+  return start === null ? null : Math.max(0, Math.round(start));
+};
+
+const wordEndMs = (word: AssemblyAIWord): number | null => {
   const end = finiteNumber(word.end);
-  return end === null ? null : secondsToMs(end);
+  return end === null ? null : Math.max(0, Math.round(end));
 };
 
 /**
@@ -52,10 +57,10 @@ const finalSegmentId = (
 
 interface SpeakerGroup {
   speaker: string;
-  words: DeepgramWord[];
+  words: AssemblyAIWord[];
 }
 
-const groupWordsBySpeaker = (words: DeepgramWord[]): SpeakerGroup[] => {
+const groupWordsBySpeaker = (words: AssemblyAIWord[]): SpeakerGroup[] => {
   const groups: SpeakerGroup[] = [];
   let current: SpeakerGroup | null = null;
 
@@ -74,42 +79,34 @@ const groupWordsBySpeaker = (words: DeepgramWord[]): SpeakerGroup[] => {
   return groups;
 };
 
-const fallbackTimes = (
-  message: DeepgramResultsMessage,
-): { startTime: number; endTime: number } => {
-  const start = finiteNumber(message.start) ?? 0;
-  const duration = finiteNumber(message.duration) ?? 0;
-  const startTime = secondsToMs(start);
-  const endTime = Math.max(startTime, secondsToMs(start + duration));
-  return { startTime, endTime };
-};
-
 /**
- * Converts one final Deepgram result into contract segments. Words are grouped
- * into consecutive same-speaker runs and provider seconds are converted to
- * milliseconds exactly once.
+ * Converts one final AssemblyAI Turn message into contract segments.
+ * Words are grouped into consecutive same-speaker runs.
  */
 export const buildFinalSegments = (
   meetingId: string,
-  message: DeepgramResultsMessage,
+  message: AssemblyAITurnMessage,
 ): TranscriptSegment[] => {
-  const alternative = firstAlternative(message);
-  if (!alternative) {
-    return [];
-  }
+  const words = (message.words ?? []).filter((w) => word_is_final(w) && wordText(w).length > 0);
+  const turnSpeaker = speakerLabel(message.speaker_label);
 
-  const groups = groupWordsBySpeaker(alternative.words ?? []);
+  const groups = groupWordsBySpeaker(words);
   if (groups.length === 0) {
-    const text = normalizeText(alternative.transcript ?? "");
+    const text = normalizeText(message.transcript ?? "");
     if (text.length === 0) {
       return [];
     }
-    const { startTime, endTime } = fallbackTimes(message);
+    const starts = words.map(wordStartMs).filter((v): v is number => v !== null);
+    const ends = words.map(wordEndMs).filter((v): v is number => v !== null);
+    const startTime = starts.length > 0 ? Math.min(...starts) : 0;
+    const endTime = Math.max(startTime, ends.length > 0 ? Math.max(...ends) : startTime + 1000);
+    const speaker = turnSpeaker !== UNKNOWN_SPEAKER ? turnSpeaker : UNKNOWN_SPEAKER;
+
     return [
       {
-        id: finalSegmentId(meetingId, UNKNOWN_SPEAKER, startTime, endTime),
+        id: finalSegmentId(meetingId, speaker, startTime, endTime),
         meetingId,
-        speaker: UNKNOWN_SPEAKER,
+        speaker,
         text,
         startTime,
         endTime,
@@ -131,17 +128,17 @@ export const buildFinalSegments = (
       .filter((value): value is number => value !== null);
     const ends = group.words.map(wordEndMs).filter((value): value is number => value !== null);
 
-    const fallback = fallbackTimes(message);
-    const startTime = starts.length > 0 ? Math.min(...starts) : fallback.startTime;
+    const startTime = starts.length > 0 ? Math.min(...starts) : 0;
     const endTime = Math.max(
       startTime,
-      ends.length > 0 ? Math.max(...ends) : fallback.endTime,
+      ends.length > 0 ? Math.max(...ends) : startTime + 1000,
     );
+    const speaker = group.speaker !== UNKNOWN_SPEAKER ? group.speaker : turnSpeaker;
 
     segments.push({
-      id: finalSegmentId(meetingId, group.speaker, startTime, endTime),
+      id: finalSegmentId(meetingId, speaker, startTime, endTime),
       meetingId,
-      speaker: group.speaker,
+      speaker,
       text,
       startTime,
       endTime,
@@ -152,22 +149,20 @@ export const buildFinalSegments = (
   return segments;
 };
 
+const word_is_final = (word: AssemblyAIWord): boolean => {
+  return word.word_is_final !== false;
+};
+
 /**
- * Builds the current (non-final) hypothesis. The caller keeps the same `id`
- * while this hypothesis evolves so clients replace text under one stable key.
+ * Builds the current (non-final) hypothesis using turn_order for stable identity.
  */
 export const buildInterimSegment = (
   meetingId: string,
-  message: DeepgramResultsMessage,
+  message: AssemblyAITurnMessage,
   id: string,
 ): TranscriptSegment | null => {
-  const alternative = firstAlternative(message);
-  if (!alternative) {
-    return null;
-  }
-
-  const words = (alternative.words ?? []).filter((word) => wordText(word).length > 0);
-  let text = normalizeText(alternative.transcript ?? "");
+  const words = (message.words ?? []).filter((word) => wordText(word).length > 0);
+  let text = normalizeText(message.transcript ?? "");
   if (text.length === 0 && words.length > 0) {
     text = normalizeText(words.map(wordText).join(" "));
   }
@@ -179,14 +174,16 @@ export const buildInterimSegment = (
     .map(wordStartMs)
     .filter((value): value is number => value !== null);
   const ends = words.map(wordEndMs).filter((value): value is number => value !== null);
-  const fallback = fallbackTimes(message);
-  const startTime = starts.length > 0 ? Math.min(...starts) : fallback.startTime;
-  const endTime = Math.max(startTime, ends.length > 0 ? Math.max(...ends) : fallback.endTime);
+  const startTime = starts.length > 0 ? Math.min(...starts) : 0;
+  const endTime = Math.max(startTime, ends.length > 0 ? Math.max(...ends) : startTime + 1000);
+
+  const firstSpeaker = words.find((w) => w.speaker && w.speaker !== "PENDING")?.speaker;
+  const speaker = speakerLabel(firstSpeaker ?? message.speaker_label);
 
   return {
     id,
     meetingId,
-    speaker: speakerLabel(words[0]?.speaker),
+    speaker,
     text,
     startTime,
     endTime,

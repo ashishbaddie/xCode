@@ -85,7 +85,7 @@ export const TranscriptPanel = ({
           {segments.map((segment) => (
             <TranscriptRow key={segment.id} segment={segment} />
           ))}
-          {interim && <TranscriptRow key={interim.id} segment={interim} isInterim />}
+          {interim && <TranscriptRow key="active-interim" segment={interim} isInterim />}
         </ol>
       )}
     </div>
