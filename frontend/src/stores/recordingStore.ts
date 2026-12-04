@@ -77,15 +77,42 @@ export const useRecordingStore = create<RecordingStore>((set, get) => ({
         return left.endTime - right.endTime;
       });
 
+      const activeInterim = state.interim;
+      const interimMatchesFinal =
+        activeInterim &&
+        activeInterim.meetingId === segment.meetingId &&
+        (activeInterim.id === segment.id ||
+          (activeInterim.speaker === segment.speaker &&
+            activeInterim.startTime === segment.startTime));
+
       return {
         segments,
-        interim: segment.isFinal && state.interim?.id === segment.id ? null : state.interim,
+        interim: segment.isFinal && interimMatchesFinal ? null : activeInterim,
       };
     }),
 
   setInterim: (interim) =>
-    set({
-      interim: interim && interim.text.trim().length > 0 ? interim : null,
+    set((state) => {
+      if (!interim || interim.text.trim().length === 0) {
+        return { interim: null };
+      }
+
+      // A late interim update must never replace a finalized segment.
+      if (state.segments.some((segment) => segment.id === interim.id)) {
+        return state.interim?.id === interim.id ? { interim: null } : {};
+      }
+
+      // Keep one stable identity for the active turn even if the provider
+      // sends a different hypothesis id for a later interim update.
+      const sameTurn =
+        state.interim &&
+        state.interim.meetingId === interim.meetingId &&
+        state.interim.speaker === interim.speaker &&
+        state.interim.startTime === interim.startTime;
+
+      return {
+        interim: sameTurn ? { ...interim, id: state.interim!.id, isFinal: false } : interim,
+      };
     }),
 
   clearInterim: (meetingId) =>

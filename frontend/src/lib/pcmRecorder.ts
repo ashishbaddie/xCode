@@ -4,7 +4,9 @@ class PcmProcessor extends AudioWorkletProcessor {
     super();
     this.targetSampleRate = 16000;
     this.inputSampleRate = (options && options.processorOptions && options.processorOptions.inputSampleRate) || 48000;
-    this.resampleRatio = this.inputSampleRate / this.targetSampleRate;
+    this.resampleRatio = this.inputSampleRate === this.targetSampleRate
+      ? 1
+      : this.inputSampleRate / this.targetSampleRate;
     this.targetChunkSamples = 1600;
     this.pcmBuffer = new Int16Array(this.targetChunkSamples);
     this.pcmIndex = 0;
@@ -107,8 +109,18 @@ export class PcmRecorder {
       throw new Error("Web Audio API is not supported in this browser.");
     }
 
-    const audioContext = new AudioContextClass();
+    const audioTracks = this.stream.getAudioTracks();
+    if (!audioTracks.some((track) => track.readyState === "live")) {
+      throw new Error("The selected audio source has no active audio track.");
+    }
+
+    const audioContext = new AudioContextClass({ sampleRate: 16000 });
     this.audioContext = audioContext;
+
+    const actualSampleRate = audioContext.sampleRate;
+    if (!Number.isFinite(actualSampleRate) || actualSampleRate <= 0) {
+      throw new Error("The browser reported an invalid audio sample rate.");
+    }
 
     if (audioContext.state === "suspended") {
       await audioContext.resume();
@@ -125,7 +137,7 @@ export class PcmRecorder {
     this.sourceNode = audioContext.createMediaStreamSource(this.stream);
     this.workletNode = new AudioWorkletNode(audioContext, "pcm-worklet-processor", {
       processorOptions: {
-        inputSampleRate: audioContext.sampleRate,
+        inputSampleRate: actualSampleRate,
       },
     });
 
@@ -158,22 +170,15 @@ export class PcmRecorder {
 
     if (this.workletNode) {
       await new Promise<void>((resolve) => {
-        const timeout = window.setTimeout(resolve, 300);
-        if (this.workletNode) {
-          this.workletNode.port.onmessage = (event: MessageEvent) => {
-            if (event.data?.type === "chunk" && event.data.buffer) {
-              this.onChunk(event.data.buffer);
-            }
-            if (event.data?.type === "flushed") {
-              window.clearTimeout(timeout);
-              resolve();
-            }
-          };
-          this.workletNode.port.postMessage({ type: "flush" });
-        } else {
-          window.clearTimeout(timeout);
-          resolve();
-        }
+        this.workletNode!.port.onmessage = (event: MessageEvent) => {
+          if (event.data?.type === "chunk" && event.data.buffer) {
+            this.onChunk(event.data.buffer);
+          }
+          if (event.data?.type === "flushed") {
+            resolve();
+          }
+        };
+        this.workletNode!.port.postMessage({ type: "flush" });
       });
     }
 
