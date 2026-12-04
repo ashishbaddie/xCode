@@ -2,6 +2,13 @@ export const ERROR_CODES = {
   unauthorized: "UNAUTHORIZED",
   invalidRequest: "INVALID_REQUEST",
   meetingNotFound: "MEETING_NOT_FOUND",
+  invalidAudio: "INVALID_AUDIO",
+  invalidSequence: "INVALID_SEQUENCE",
+  invalidState: "INVALID_STATE",
+  sttConnectionFailed: "STT_CONNECTION_FAILED",
+  sttFinalizationFailed: "STT_FINALIZATION_FAILED",
+  emptyTranscript: "EMPTY_TRANSCRIPT",
+  summaryFailed: "SUMMARY_FAILED",
   notFound: "NOT_FOUND",
   internalError: "INTERNAL_ERROR",
 } as const;

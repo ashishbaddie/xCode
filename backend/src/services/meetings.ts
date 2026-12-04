@@ -8,7 +8,7 @@ export interface CreateMeetingInput {
 
 type MeetingWithTranscript = Meeting & { transcript: TranscriptRow[] };
 
-const toTranscriptDto = (segment: TranscriptRow): TranscriptSegment => ({
+export const toTranscriptDto = (segment: TranscriptRow): TranscriptSegment => ({
   id: segment.id,
   meetingId: segment.meetingId,
   speaker: segment.speaker,

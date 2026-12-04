@@ -17,7 +17,12 @@ try {
 
 const app = createApp(prisma, config);
 const httpServer = createServer(app);
-const io = createSocketServer(httpServer, prisma);
+const io = createSocketServer(httpServer, prisma, {
+  deepgramApiKey: config.deepgramApiKey,
+  // Stage A3: pass `summarizeTranscript` here. The socket layer persists the
+  // finalized transcript first, then saves notes, emits summary:ready and
+  // transitions the meeting to completed.
+});
 
 httpServer.listen(config.port, () => {
   console.log(`[backend] listening on http://localhost:${config.port}`);
